@@ -30,7 +30,12 @@ import { useDisplayScale, SCALE_MODES } from '../../lib/DisplayScaleContext.jsx'
 import { THEMES, THEME_NAMES } from '../../lib/themes.js';
 import { FONTS, FONT_IDS } from '../../lib/fonts.js';
 import { getExtraInstructions, setExtraInstructions } from '../../lib/aiSettings.js';
-import { fetchExtensionPreferences, setExtensionPreference } from '../../lib/loaders.js';
+import {
+  fetchAvailablePlugins,
+  fetchExtensionPreferences,
+  installPlugin,
+  setExtensionPreference,
+} from '../../lib/loaders.js';
 import LinearProgress from '@mui/material/LinearProgress';
 import useWhisperPreference from '../../hooks/useWhisperPreference.js';
 import { WHISPER_MODELS } from '../../lib/whisperPreference.js';
@@ -257,11 +262,41 @@ export function DisplaySettings({
 
 export function ExtensionsSettings({ onExtensionPrefChanged }) {
   const [extPrefs, setExtPrefs] = useState([]);
+  const [plugins, setPlugins] = useState([]);
+  const [installingName, setInstallingName] = useState(null);
+  const [installNotice, setInstallNotice] = useState(null);
+
+  const loadPlugins = () => {
+    fetchAvailablePlugins()
+      .then(setPlugins)
+      .catch((e) => console.error('[Settings] fetchAvailablePlugins:', e));
+  };
+
   useEffect(() => {
     fetchExtensionPreferences()
       .then(setExtPrefs)
       .catch((e) => console.error('[Settings] fetchExtensionPreferences:', e));
+    loadPlugins();
   }, []);
+
+  async function handleInstallCatalogPlugin(plugin) {
+    setInstallingName(plugin.name);
+    setInstallNotice(null);
+    try {
+      const res = await installPlugin({ plugin: plugin.name, background: false });
+      const msg = res?.ok === false
+        ? (res.error || res.stderr || `Failed to install ${plugin.name}`)
+        : (res.requires_restart
+          ? `Installed ${plugin.display_name}. Restart backend to activate.`
+          : `Installed ${plugin.display_name} (${res.version || 'ready'}).`);
+      setInstallNotice({ ok: res?.ok !== false, text: msg });
+      loadPlugins();
+    } catch (e) {
+      setInstallNotice({ ok: false, text: e.message || String(e) });
+    } finally {
+      setInstallingName(null);
+    }
+  }
 
   async function handleExtStateChange(extName, newState) {
     try {
@@ -276,12 +311,69 @@ export function ExtensionsSettings({ onExtensionPrefChanged }) {
   }
 
   return (
-    <PanelShell title="Extensions">
+    <PanelShell title="Extensions & Plugins">
       <Stack spacing={2.5}>
+        {plugins.length > 0 && (
+          <Box>
+            <Typography variant="body2" fontWeight={500} gutterBottom>Available Plugins</Typography>
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 1.25 }}>
+              Browse and install compute runtimes (such as Torc) and GridSight extensions.
+            </Typography>
+            {installNotice && (
+              <Typography
+                variant="caption"
+                color={installNotice.ok ? 'success.main' : 'error.main'}
+                display="block"
+                sx={{ mb: 1 }}
+              >
+                {installNotice.text}
+              </Typography>
+            )}
+            <Stack spacing={1}>
+              {plugins.map((p) => (
+                <Paper key={p.name} variant="outlined" sx={{ p: 1.25 }}>
+                  <Stack direction="row" alignItems="center" spacing={1} justifyContent="space-between">
+                    <Box sx={{ minWidth: 0, flex: 1 }}>
+                      <Stack direction="row" spacing={0.75} alignItems="center">
+                        <Typography variant="body2" fontWeight={500} noWrap>
+                          {p.display_name || p.name}
+                        </Typography>
+                        <Chip size="small" label={p.kind} variant="outlined" sx={{ height: 18, fontSize: 10 }} />
+                      </Stack>
+                      {p.description && (
+                        <Typography variant="caption" color="text.secondary" display="block">
+                          {p.description}
+                        </Typography>
+                      )}
+                    </Box>
+                    {p.installed ? (
+                      <Chip
+                        size="small"
+                        color="success"
+                        variant="outlined"
+                        label={p.version ? `Installed (${p.version})` : 'Installed'}
+                      />
+                    ) : (
+                      <Button
+                        size="small"
+                        variant="contained"
+                        disabled={installingName !== null}
+                        onClick={() => handleInstallCatalogPlugin(p)}
+                      >
+                        {installingName === p.name ? 'Installing…' : 'Install'}
+                      </Button>
+                    )}
+                  </Stack>
+                </Paper>
+              ))}
+            </Stack>
+          </Box>
+        )}
+
         <Box>
-          <Typography variant="body2" fontWeight={500} gutterBottom>Install</Typography>
+          <Typography variant="body2" fontWeight={500} gutterBottom>Custom Install</Typography>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
-            Install Python extensions into the desktop venv. Restart the backend
+            Install 3rd-party Python extensions into the desktop venv. Restart the backend
             after install to pick up new entry-points.
           </Typography>
           <ExtensionInstaller />

@@ -41,6 +41,8 @@ _cancel_events: dict[str, asyncio.Event] = {}
 # The cap exists to stop runaway loops, so it should sit well above the
 # longest legitimate workflow rather than inside it.
 MAX_TOOL_ROUNDS = int(os.environ.get("LLM_MAX_TOOL_ROUNDS", "14"))
+AUTONOMOUS_MAX_TOOL_ROUNDS = int(os.environ.get("LLM_AUTONOMOUS_MAX_ROUNDS", "28"))
+DEFAULT_MAX_WORKFLOW_RUNS = int(os.environ.get("LLM_MAX_WORKFLOW_RUNS_PER_TURN", "3"))
 LLM_TIMEOUT = float(os.environ.get("LLM_TIMEOUT", "60"))  # seconds
 
 
@@ -137,6 +139,10 @@ def build_system_prompt(
         "- **set_clock_year(year)**: Jump the animation clock to a year (or time index) and pause. Use for 'show 2030'.",
         "- **close_charts()**: Close all open chart panels.",
         "- **arrange_charts(anchor?)**: Re-anchor all chart panels to one dock (right/left/bottom/floating/tray).",
+        "- **list_available_plugins(kind?)** / **install_plugin(plugin, version?)**: Browse available plugins (such as 'torc', 'gat', 'nlr-flf') and install any plugin on demand.",
+        "- **get_compute_status()** / **list_workflow_templates(extension?)** / **submit_workflow(extension, template, params?, target?)** / **wait_for_workflow_run(run_id, timeout_seconds?)** / **retry_workflow_run(run_id)** / **cancel_workflow_run(run_id)**: Run multi-stage compute workflows via Torc (local laptop or HPC targets), await completion, inspect failures/logs, and automatically hot-reload GridSight scenarios & DuckDB views.",
+        "- **list_extension_tools(extension?)** / **call_extension_tool(extension, tool, arguments?)**: Discover and call domain-specific tools exposed by installed extensions (for example, checking overloaded transformers or OpenDSS voltage violations).",
+        "- **refresh_extension(extension?)**: Force-reload an extension's data, invalidate cached dataset metadata, and refresh DuckDB views.",
         "",
         "## You are a visualization specialist",
         "Read the user's phrasing for the ENCODINGS it implies, and build all of them. A request naming two attributes is a request for two visual channels — you should not have to be told which goes where:",
@@ -551,6 +557,9 @@ async def chat_stream(
     think: bool | None = None,
     reasoning_effort: str | None = None,
     extra_instructions: str | None = None,
+    autonomous: bool = False,
+    max_rounds: int | None = None,
+    max_workflow_runs: int | None = None,
 ) -> AsyncIterator[str]:
     """
     Process a chat message and yield SSE-formatted events.
@@ -583,7 +592,17 @@ async def chat_stream(
     # Always built: besides lineage this now identifies the conversation for
     # per-conversation tool memos (see _exec_catalog), which must work whether
     # or not lineage tracking is enabled.
-    chat_ctx = ChatContext(conversation_id=conversation_id, ai_model=model)
+    effective_max_wf = (
+        max_workflow_runs
+        if max_workflow_runs is not None
+        else DEFAULT_MAX_WORKFLOW_RUNS
+    )
+    chat_ctx = ChatContext(
+        conversation_id=conversation_id,
+        ai_model=model,
+        autonomous=autonomous,
+        max_workflow_runs=effective_max_wf,
+    )
 
     # The client's visibility snapshot is from the START of the turn. Every
     # set_layer_visibility the assistant makes moves it, so the verification
@@ -625,8 +644,14 @@ async def chat_stream(
         user_msg["images"] = images
     messages.append(user_msg)
 
+    round_budget = (
+        max(1, int(max_rounds))
+        if max_rounds is not None
+        else (AUTONOMOUS_MAX_TOOL_ROUNDS if autonomous else MAX_TOOL_ROUNDS)
+    )
+
     try:
-        for _round in range(MAX_TOOL_ROUNDS):
+        for _round in range(round_budget):
             if cancel_event.is_set():
                 yield _sse({"type": "token", "content": "\n\n*Cancelled.*"})
                 break

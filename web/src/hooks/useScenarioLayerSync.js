@@ -147,7 +147,10 @@ export function useScenarioLayerSync({
 
   // ── Layer data loading helper ────────────────────────────────────────────
   // Shared by initial mount, scenario change, and handleGenericLayerAdded.
-  async function bootstrapLayers(layers, { replace = false, scenarioGen = null, signal = null } = {}) {
+  async function bootstrapLayers(
+    layers,
+    { replace = false, forceReloadData = false, scenarioGen = null, signal = null } = {},
+  ) {
     // Single choke point for every load path (scenario-sync + enable/toggle +
     // reload-layers): scope to the active extension's selected project+scenario
     // so a multi-project/scenario extension (Grid) doesn't load every
@@ -163,6 +166,28 @@ export function useScenarioLayerSync({
     // omitted (callers like extension toggle / chat-driven actions
     // that aren't scenario-bound), the check is a no-op.
     const isStale = () => scenarioGen != null && scenarioGenRef.current !== scenarioGen;
+
+    if (forceReloadData && !isStale()) {
+      // Live hot-reload (e.g. after POST /api/extensions/{ext}/refresh):
+      // evict cached timeseries buffers and reset clock timestamps so freshly
+      // exported bundles re-fetch their partitions, dates, and geo/data in place.
+      timeseriesBuffersRef.current = new Map();
+      layerToDatasetsRef.current = new Map();
+      map.replaceGeoMap({});
+      map.replaceDataMap({});
+      updateClockState((prev) => ({
+        ...prev,
+        timestamps: [],
+        startDate: null,
+        endDate: null,
+        start_index: 0,
+        end_index: 0,
+        min_index: 0,
+        max_index: 0,
+        index: 0,
+        animate: false,
+      }));
+    }
 
     if (!Array.isArray(layers) || layers.length === 0) {
       if (replace && !isStale()) map.setConfigs([]);
@@ -200,6 +225,21 @@ export function useScenarioLayerSync({
         if (default_visible === false) {
           initVisibility[layer.id] = false;
         }
+      }
+      // Layers belonging to a different (non-active) extension stay available
+      // in the Layers panel for multi-extension overlays, but start hidden
+      // unless the user (or a story chapter) explicitly enabled them. This
+      // prevents bundled extensions like SEDS from blanketing another
+      // extension's scenario map on first load.
+      const layerExt = layer.source_extension || layer.extension_name;
+      if (
+        activeExtName
+        && layerExt
+        && layerExt !== activeExtName
+        && !(layer.id in map.state.visibility)
+        && !(layer.id in initVisibility)
+      ) {
+        initVisibility[layer.id] = false;
       }
       // Auto-apply the layer's default painting (a saved style snapshot) over
       // default_style so a chosen look survives a reload.
@@ -305,6 +345,7 @@ export function useScenarioLayerSync({
                       return {
                         ...prev,
                         timestamps,
+                        timezone: b.timezone ?? null,
                         startDate: b.dates[0],
                         endDate: b.dates[b.dates.length - 1],
                         start_index: 0,
@@ -317,6 +358,34 @@ export function useScenarioLayerSync({
                   }
                 })
                 .catch((e) => console.warn(`[App] buffer init failed for dataset ${dsId}:`, e));
+            } else {
+              // Buffer is already cached (e.g. extension toggled off/on);
+              // ensure clockState is still populated if it was reset.
+              const existing = timeseriesBuffersRef.current.get(dsId);
+              if (existing && existing.totalRows > 0) {
+                existing.getDataAtIndex(0);
+                versions.bumpTs();
+                const timestamps = [];
+                for (const date of existing.dates) {
+                  const count = existing.rowCounts[date] ?? 0;
+                  for (let i = 0; i < count; i++) timestamps.push(date);
+                }
+                updateClockState((prev) => {
+                  if (prev.timestamps && prev.timestamps.length > 0) return prev;
+                  return {
+                    ...prev,
+                    timestamps,
+                    timezone: existing.timezone ?? null,
+                    startDate: existing.dates[0],
+                    endDate: existing.dates[existing.dates.length - 1],
+                    start_index: 0,
+                    end_index: existing.totalRows - 1,
+                    min_index: 0,
+                    max_index: existing.totalRows - 1,
+                    index: 0,
+                  };
+                });
+              }
             }
           } else {
             try {

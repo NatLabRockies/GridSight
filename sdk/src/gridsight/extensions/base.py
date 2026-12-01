@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 from .models import (
     CategoryMapDescriptor,
+    ComputeTarget,
     DatasetDescriptor,
     DatasetTimeInfo,
     DefaultLayerConfig,
@@ -17,6 +18,7 @@ from .models import (
     ExtensionManifest,
     ExtensionProject,
     ExtensionScenario,
+    ExtensionToolSpec,
     FileUploadSpec,
     GeometryDescriptor,
     GraphTopology,
@@ -24,6 +26,8 @@ from .models import (
     LayerDefinition,
     PreviewResult,
     UploadResult,
+    WorkflowBuildResult,
+    WorkflowTemplate,
 )
 
 if TYPE_CHECKING:
@@ -426,9 +430,60 @@ class GridSightExtensionBase(ABC):
         """
         return None
 
+    # -- Compute workflows (Torc) --
+
+    def list_workflow_templates(self) -> list[WorkflowTemplate]:
+        """Return compute workflow templates this extension can build.
+
+        Extensions declaring ``Capability.WORKFLOWS`` override this and
+        :meth:`build_workflow`.
+        """
+        return []
+
+    def build_workflow(
+        self,
+        template_name: str,
+        params: dict[str, Any],
+        target: ComputeTarget,
+    ) -> WorkflowBuildResult:
+        """Build a Torc workflow spec for ``template_name`` and ``params``."""
+        raise NotImplementedError
+
+    def on_workflow_completed(self, run_info: dict[str, Any]) -> None:
+        """Hook called after a Torc workflow launched for this extension finishes.
+
+        Default delegates to :meth:`on_refresh` so newly exported bundles are
+        immediately visible without restarting GridSight.
+        """
+        self.on_refresh()
+
+    # -- Extension-defined agent tools --
+
+    def list_tools(self) -> list[ExtensionToolSpec]:
+        """Return domain tools exposed to MCP and the built-in AI harness.
+
+        Extensions declaring ``Capability.TOOLS`` override this and
+        :meth:`call_tool`.
+        """
+        return []
+
+    def call_tool(self, tool_name: str, arguments: dict[str, Any]) -> Any:
+        """Execute a tool previously declared in :meth:`list_tools`."""
+        raise NotImplementedError
+
     # -- Lifecycle --
 
     def on_startup(self, context: ExtensionContext) -> None:
+        pass
+
+    def on_refresh(self) -> None:
+        """Reload backing data sources when triggered at runtime.
+
+        Called by ``POST /api/extensions/{name}/refresh`` before the server
+        re-syncs projects, scenarios, datasets, layers, and DuckDB tables.
+        Extensions backed by files or external stores should override this to
+        rescan disk and invalidate in-memory caches.
+        """
         pass
 
     def on_shutdown(self) -> None:

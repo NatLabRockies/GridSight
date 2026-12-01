@@ -96,13 +96,25 @@ function deriveLegends(layerConfigs, visibility, localStyles) {
           px: clampPx(Math.sqrt(mw) * f, ls.lineWidthMinPixels ?? 0.5, ls.lineWidthMaxPixels ?? 14),
         })),
       });
+    } else if (lc.deck_layer_type === 'TransmissionLayer' && ls.displayMode === 'voltage') {
+      const dom = Array.isArray(ls.voltageDomain) ? ls.voltageDomain : [0.92, 1.06];
+      legends.push({
+        layerId: lc.id,
+        layerName: lc.display_name || lc.name,
+        filterProperty: 'v_from_pu',
+        label: 'Line Voltage (p.u.)',
+        colormap: ls.voltageColormap ?? 'coolwarm',
+        domainMin: Number(dom[0] ?? 0.92),
+        domainMax: Number(dom[1] ?? 1.06),
+        type: 'continuous',
+      });
     } else if (lc.deck_layer_type === 'TransmissionLayer') {
       legends.push({
         layerId: lc.id,
         layerName: lc.display_name || lc.name,
         filterProperty: 'loading_pct',
         label: 'Line Loading (%)',
-        colormap: 'loading',
+        colormap: (ls.colorMode && ls.colorMode !== 'piecewise') ? ls.colorMode : 'loading',
         domainMin: 0,
         domainMax: 100,
         type: 'continuous',

@@ -457,17 +457,25 @@ export function createGenericLayer(layerConfig, geoData, dataIndex, localStyle =
       radiusMaxPixels: localStyle.radiusMaxPixels ?? 100,
       radiusUnits:     localStyle.radiusUnits     ?? 'meters',
       getPosition: f => f.geometry?.coordinates ?? f.coordinates,
-      // Binary attribute form: deck.gl uploads the typed array directly to
-      // the GPU, skipping per-feature accessor invocation entirely. This is
-      // where the bulk of Stage 5 perf comes from.
+      // Read pre-computed flat typed arrays via index accessors. In deck.gl v9,
+      // passing `{ value: Uint8Array, size: 4 }` directly to `getFillColor`
+      // renders black because binary attributes belong on `data.attributes`,
+      // not accessor props. Indexing into pre-computed typed arrays avoids
+      // per-feature Map lookups and colormap math while preserving picking.
       getRadius:    radiusAligned
-        ? { value: radiusAligned, size: 1 }
+        ? (_, { index }) => radiusAligned[index] ?? staticRadius
         : f => resolveStyle('getRadius',    f) ?? staticRadius,
       getFillColor: fillColorAligned
-        ? { value: fillColorAligned, size: 4 }
+        ? (_, { index }) => {
+            const j = index * 4;
+            return [fillColorAligned[j], fillColorAligned[j + 1], fillColorAligned[j + 2], fillColorAligned[j + 3]];
+          }
         : f => resolveStyle('getFillColor', f) ?? staticFillColor,
       getLineColor: lineColorAligned
-        ? { value: lineColorAligned, size: 4 }
+        ? (_, { index }) => {
+            const j = index * 4;
+            return [lineColorAligned[j], lineColorAligned[j + 1], lineColorAligned[j + 2], lineColorAligned[j + 3]];
+          }
         : f => resolveStyle('getLineColor', f) ?? staticLineColor,
       updateTriggers: {
         getRadius:    triggerSig('getRadius'),
@@ -633,6 +641,13 @@ export function createGenericLayer(layerConfig, geoData, dataIndex, localStyle =
       filterCategories: filterActive && filterCategories.length > 0 ? filterCategories : null,
       tsVersion,
       displayMode: localStyle.displayMode ?? 'flow',
+      showDirection: localStyle.showDirection ?? true,
+      showServiceDrops: localStyle.showServiceDrops ?? true,
+      phaseFilter: localStyle.phaseFilter ?? 'all',
+      voltageColormap: localStyle.voltageColormap ?? 'coolwarm',
+      voltageDomain: localStyle.voltageDomain ?? [0.92, 1.06],
+      vFromIndex: timeseriesBuffers?.v_from?.currentValues?.size ? timeseriesBuffers.v_from.currentValues : null,
+      vToIndex: timeseriesBuffers?.v_to?.currentValues?.size ? timeseriesBuffers.v_to.currentValues : null,
       colorProperty: localStyle.colorProperty ?? null,
       categoryColors: localStyle.categoryColors ?? null,
       staticColor: localStyle.staticLineColor ?? undefined,

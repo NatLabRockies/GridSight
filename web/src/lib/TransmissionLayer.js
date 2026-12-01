@@ -49,16 +49,11 @@ class DirectionalLoadingExtension extends LayerExtension {
           out float vNormalizedPathPos;
         `,
         // PathLayer's VS has already computed vPathPosition and vPathLength
-        // by the time #main-end runs. Compute the normalized 0→1 position here
-        // so the FS doesn't need to reference PathLayer internals.
+        // by the time #main-end runs. Interpolate per-vertex path fraction
+        // baked into z (pathWithFractionZ) across this segment.
         'vs:#main-end': `
           vDimColor = instanceDimColors;
           vBrightColor = instanceBrightColors;
-          // Whole-path position: vPathPosition.y/vPathLength is per-SEGMENT
-          // (deck exposes no cumulative distance), so it repeats the gradient on
-          // every segment. Instead interpolate the per-vertex path fraction
-          // baked into z (see pathWithFractionZ) across this segment — a single
-          // smooth dim→bright sweep over the entire line.
           float segT = clamp(vPathPosition.y / max(vPathLength, 1e-6), 0.0, 1.0);
           vNormalizedPathPos = mix(instanceStartPositions.z, instanceEndPositions.z, segT);
         `,
@@ -70,9 +65,8 @@ class DirectionalLoadingExtension extends LayerExtension {
         'fs:DECKGL_FILTER_COLOR': `
           vec4 dimNorm = vDimColor / 255.0;
           vec4 brightNorm = vBrightColor / 255.0;
-          float t = vNormalizedPathPos * vNormalizedPathPos;
-          vec4 dirColor = mix(dimNorm, brightNorm, t);
-          color = vec4(dirColor.rgb, dirColor.a * layer.opacity);
+          vec4 segColor = mix(dimNorm, brightNorm, vNormalizedPathPos);
+          color = vec4(segColor.rgb, segColor.a * layer.opacity);
         `,
       },
     };
@@ -377,6 +371,7 @@ function getStaticTransmissionData(geoData, joinKey, capacityProperty) {
 
   let n = 0;
   let segOff = 0;
+  let hasChainFlowFrac = false;
   for (const feature of features) {
     const coords = feature.geometry?.coordinates;
     if (!coords || feature.geometry?.type !== 'LineString') continue;
@@ -385,6 +380,12 @@ function getStaticTransmissionData(geoData, joinKey, capacityProperty) {
     const segCount = Math.max(0, coords.length - 1);
     for (let s = 0; s < segCount; s++) featureIndices[segOff + s] = n;
     segOff += segCount;
+    const fStartRaw = feature.properties?.flow_frac_start;
+    const fEndRaw = feature.properties?.flow_frac_end;
+    const hasFrac = Number.isFinite(Number(fStartRaw)) && Number.isFinite(Number(fEndRaw));
+    if (hasFrac) hasChainFlowFrac = true;
+    const flowFracStart = hasFrac ? Math.max(0, Math.min(1, Number(fStartRaw))) : 0;
+    const flowFracEnd = hasFrac ? Math.max(0, Math.min(1, Number(fEndRaw))) : 1;
     // Reusable per-tick mutation targets. All slots pre-allocated once at
     // cache build; per-tick loop mutates these in place to keep allocation
     // out of the hot path entirely.
@@ -395,6 +396,9 @@ function getStaticTransmissionData(geoData, joinKey, capacityProperty) {
       geometry: feature.geometry,
       feature,
       _idx: n,
+      _flowFracStart: flowFracStart,
+      _flowFracEnd: flowFracEnd,
+      flowRange: [flowFracStart, flowFracEnd],
       dimColor: [70, 130, 180, 100],   // steel-blue idle seed (see GREY_COLOR)
       brightColor: [70, 130, 180, 100],
       width: 1,
@@ -408,6 +412,7 @@ function getStaticTransmissionData(geoData, joinKey, capacityProperty) {
     n,
     totalSegments,
     featureIndices,
+    hasChainFlowFrac,
     joinKey,
     capacityProperty,
   };
@@ -555,11 +560,19 @@ export function createTransmissionLayer({
   // Falls back to the Phase 2 path if texture creation fails or the
   // worker frame isn't ready yet.
   useGpuTexture = false,
-  // displayMode 'capacity': a static view of the network itself, no flows.
-  // Width = sqrt(capacity MW) * capacityWidthFactor (same scale as flow
-  // width, so the two views compare); color = categoryColors[colorProperty]
-  // or staticColor. The time series, worker and GPU paths are not used.
+  // displayMode:
+  //   'flow'     — animated loading (% of capacity) with optional directional fade
+  //   'voltage'  — continuous start->end per-segment voltage gradient (v_from_pu -> v_to_pu)
+  //                with optional directional flow alpha overlay (reveals rooftop solar backfeed)
+  //   'capacity' — static network rating view
   displayMode = 'flow',
+  showDirection = true,
+  showServiceDrops = true,
+  phaseFilter = 'all',
+  voltageColormap = 'coolwarm',
+  voltageDomain = [0.92, 1.06],
+  vFromIndex = null,
+  vToIndex = null,
   colorProperty = null,
   categoryColors = null,
   staticColor = [120, 170, 220, 220],
@@ -582,15 +595,25 @@ export function createTransmissionLayer({
     });
   }
 
-  const { paths, capacities, entityIds, n, totalSegments, featureIndices } = staticData;
+  const { paths, capacities, entityIds, n, totalSegments, featureIndices, hasChainFlowFrac } = staticData;
+  const isVoltageMode = displayMode === 'voltage';
+  const vMin = Array.isArray(voltageDomain) ? Number(voltageDomain[0] ?? 0.92) : 0.92;
+  const vMax = Array.isArray(voltageDomain) ? Number(voltageDomain[1] ?? 1.06) : 1.06;
+  const vRange = (vMax - vMin) || 0.14;
+  const vCmap = (voltageColormap && voltageColormap in COLORMAPS) ? voltageColormap : 'coolwarm';
+  const dirFlag = showDirection !== false;
+  const svcDropsVisible = showServiceDrops !== false;
+  const activePhaseFilter = (phaseFilter && phaseFilter !== 'all') ? String(phaseFilter) : null;
 
-  // Optionally pull a precomputed frame from the worker cache. If we get
-  // one, the per-tick CPU loop becomes a small properties-mutation pass for
-  // picking; deck.gl receives the colors/widths directly as typed arrays.
-  const styleSig = `${neutralColor.join(',')}|${dimAlpha}|${brightAlpha}|${orangeThreshold}|${redThreshold}|${colorMode}|${greyAlphaMax}|${idleColor.join(',')}`;
+  // Optionally pull a precomputed frame from the worker cache. Worker/GPU
+  // paths only model per-feature directional loading ('flow' + showDirection=true
+  // without feeder-chain flow ranges), so voltage-drop mode, non-directional
+  // mode, or multi-segment distribution feeders use the inline PathLayer path.
+  const styleSig = `${displayMode}|${dirFlag ? 1 : 0}|${vCmap}|${vMin}|${vMax}|${neutralColor.join(',')}|${dimAlpha}|${brightAlpha}|${orangeThreshold}|${redThreshold}|${colorMode}|${greyAlphaMax}|${idleColor.join(',')}`;
   let workerFrame = null;
   let workerEntry = null;
-  if (useWorker && timeseriesBuffer) {
+  const canUseWorker = useWorker && timeseriesBuffer && !isVoltageMode && dirFlag && !hasChainFlowFrac;
+  if (canUseWorker) {
     workerEntry = WorkerCache.getOrCreate({
       layerId: id,
       kind: 'transmissionLayer',
@@ -645,9 +668,10 @@ export function createTransmissionLayer({
   } else for (let i = 0; i < n; i++) { // eslint-disable-line
     const p = paths[i];
     const capacity = capacities[i];
+    const eid = entityIds[i];
     let flow = 0;
     if (dataIndex) {
-      const entry = dataIndex.get(entityIds[i]);
+      const entry = dataIndex.get(eid);
       if (entry != null) {
         flow = typeof entry === 'number'
           ? entry
@@ -657,19 +681,76 @@ export function createTransmissionLayer({
     const absFlow = flow < 0 ? -flow : flow;
     const dim = p.dimColor;
     const bri = p.brightColor;
+    const fStart = p._flowFracStart;
+    const fEnd = p._flowFracEnd;
+    const loading = capacity > 0 ? (absFlow / capacity) : 0;
+    const isServiceDrop = p.feature?.properties?.line_class === 'service_drop';
+
+    p.properties.flow           = Math.round(flow * 100) / 100;
+    p.properties.loading_pct    = Math.round(loading * 1000) / 10;
+    p.properties.flow_direction = flow < -1e-4
+      ? 'reverse (backfeed)'
+      : (flow > 1e-4 ? 'forward' : 'idle');
+
+    // Continuous feeder-chain alpha fractions (t0 at coords[0], t1 at coords[-1]):
+    //   forward (flow >= 0): t0=fStart -> t1=fEnd (dim at feeder head -> bright at tip)
+    //   reverse (flow <  0): t0=1-fStart -> t1=1-fEnd (dim at solar home -> bright back toward trunk)
+    const t0 = flow >= 0 ? fStart : (1.0 - fStart);
+    const t1 = flow >= 0 ? fEnd   : (1.0 - fEnd);
+
+    if (isVoltageMode) {
+      // Continuous start -> end voltage gradient along every segment.
+      let vFrom = vFromIndex?.get(eid);
+      let vTo = vToIndex?.get(eid);
+      if (vFrom == null || !Number.isFinite(vFrom)) {
+        vFrom = Number(p.feature?.properties?.v_from_pu);
+      }
+      if (vTo == null || !Number.isFinite(vTo)) {
+        vTo = Number(p.feature?.properties?.v_to_pu);
+      }
+      if (!Number.isFinite(vFrom) || !Number.isFinite(vTo) || vFrom <= 0.01 || vTo <= 0.01) {
+        dim[0] = bri[0] = neutralColor[0];
+        dim[1] = bri[1] = neutralColor[1];
+        dim[2] = bri[2] = neutralColor[2];
+        dim[3] = bri[3] = neutralColor[3];
+        p.width = isServiceDrop ? 1.0 : 2.2;
+        continue;
+      }
+      const tFrom = Math.max(0, Math.min(1, (vFrom - vMin) / vRange));
+      const tTo = Math.max(0, Math.min(1, (vTo - vMin) / vRange));
+      const cFrom = sampleColormap(vCmap, tFrom);
+      const cTo = sampleColormap(vCmap, tTo);
+
+      let a0 = brightAlpha;
+      let a1 = brightAlpha;
+      if (dirFlag && absFlow > 1e-4) {
+        const minA = Math.max(dimAlpha, 55);
+        a0 = Math.round(minA + (brightAlpha - minA) * (t0 * t0));
+        a1 = Math.round(minA + (brightAlpha - minA) * (t1 * t1));
+      }
+      dim[0] = cFrom[0]; dim[1] = cFrom[1]; dim[2] = cFrom[2]; dim[3] = a0;
+      bri[0] = cTo[0];   bri[1] = cTo[1];   bri[2] = cTo[2];   bri[3] = a1;
+
+      p.width = isServiceDrop
+        ? Math.min(3.0, Math.max(1.0, Math.sqrt(absFlow) * 0.22))
+        : Math.max(2.4, Math.sqrt(absFlow) * 0.26);
+      p.properties.v_from_pu = Math.round(vFrom * 10000) / 10000;
+      p.properties.v_to_pu   = Math.round(vTo * 10000) / 10000;
+      p.properties.v_drop_pu = Math.round((vFrom - vTo) * 10000) / 10000;
+      continue;
+    }
 
     if (absFlow < 1e-6 || capacity <= 0) {
       dim[0] = bri[0] = neutralColor[0];
       dim[1] = bri[1] = neutralColor[1];
       dim[2] = bri[2] = neutralColor[2];
       dim[3] = bri[3] = neutralColor[3];
-      p.width = 0.5;
+      p.width = isServiceDrop ? 0.8 : 1.4;
       p.properties.flow = 0;
       p.properties.loading_pct = 0;
       continue;
     }
 
-    const loading = absFlow / capacity;
     let alphaFactor;
     if (loading >= orangeThreshold) {
       alphaFactor = 1.0;
@@ -685,21 +766,20 @@ export function createTransmissionLayer({
       rgb = sampleColormap(colorMode, loading > 1 ? 1 : loading);
     }
 
-    const dimA    = (dimAlpha * alphaFactor + 0.5) | 0;
     const brightA = (brightAlpha * alphaFactor + 0.5) | 0;
+    const minA = hasChainFlowFrac
+      ? ((Math.max(dimAlpha, 45) * alphaFactor + 0.5) | 0)
+      : ((dimAlpha * alphaFactor + 0.5) | 0);
+    const a0 = dirFlag ? Math.round(minA + (brightA - minA) * (t0 * t0)) : brightA;
+    const a1 = dirFlag ? Math.round(minA + (brightA - minA) * (t1 * t1)) : brightA;
     const r = rgb[0], g = rgb[1], b = rgb[2];
 
-    if (flow > 0) {
-      dim[0] = r; dim[1] = g; dim[2] = b; dim[3] = dimA;
-      bri[0] = r; bri[1] = g; bri[2] = b; bri[3] = brightA;
-    } else {
-      dim[0] = r; dim[1] = g; dim[2] = b; dim[3] = brightA;
-      bri[0] = r; bri[1] = g; bri[2] = b; bri[3] = dimA;
-    }
+    dim[0] = r; dim[1] = g; dim[2] = b; dim[3] = a0;
+    bri[0] = r; bri[1] = g; bri[2] = b; bri[3] = a1;
 
-    p.width = Math.sqrt(absFlow) * 0.3;
-    p.properties.flow        = Math.round(flow * 100) / 100;
-    p.properties.loading_pct = Math.round(loading * 1000) / 10;
+    p.width = isServiceDrop
+      ? Math.min(3.5, Math.max(1.0, Math.sqrt(absFlow) * 0.22))
+      : Math.max(2.0, Math.sqrt(absFlow) * 0.3);
   }
 
   // Category filter setup
@@ -840,9 +920,32 @@ export function createTransmissionLayer({
       getDimColor:    tickKey,
       getBrightColor: tickKey,
       getWidth:       tickKey,
-      getFilterValue: [filterProperty, (filterCategories || []).join(',')],
+      getFilterValue: [
+        filterProperty,
+        (filterCategories || []).join(','),
+        svcDropsVisible ? 1 : 0,
+        activePhaseFilter || '',
+      ],
     },
     parameters: NO_DEPTH,
+  };
+
+  const needsFilter = filterActive || !svcDropsVisible || !!activePhaseFilter;
+  const evalFilter = (d) => {
+    const props = d.properties || d.feature?.properties || {};
+    if (!svcDropsVisible && props.line_class === 'service_drop') return 0;
+    if (activePhaseFilter) {
+      const ph = String(props.phases || '');
+      if (activePhaseFilter === 'ABC') {
+        if (ph !== 'ABC') return 0;
+      } else if (activePhaseFilter === 'CT') {
+        if (ph !== 'CT') return 0;
+      } else if (!ph.includes(activePhaseFilter)) {
+        return 0;
+      }
+    }
+    if (filterActive && !filterSet.has(String(props[filterProperty] ?? ''))) return 0;
+    return 1;
   };
 
   return new PathLayer({
@@ -853,9 +956,7 @@ export function createTransmissionLayer({
     getDimColor: d => d.dimColor,
     getBrightColor: d => d.brightColor,
     getWidth: d => d.width ?? 1,
-    getFilterValue: filterActive
-      ? d => (filterSet.has(String(d.properties?.[filterProperty] ?? '')) ? 1 : 0)
-      : () => 1,
+    getFilterValue: needsFilter ? evalFilter : () => 1,
     ...(onHover && { onHover }),
     ...(onClick && { onClick }),
   });

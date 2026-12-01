@@ -4,9 +4,12 @@ ExtensionRegistry — discovers, loads, and manages GridSight extensions.
 
 from __future__ import annotations
 
+from dataclasses import replace
 import importlib.metadata
 import logging
-from typing import Iterator
+import os
+import re
+from typing import Any, Iterator
 
 from gridsight.extensions import (
     ExtensionManifest,
@@ -17,6 +20,39 @@ from gridsight.extensions import (
 logger = logging.getLogger(__name__)
 
 ENTRY_POINT_GROUP = "gridsight.extensions"
+
+
+def _resolve_extension_config(name: str, base_config: dict[str, Any] | None) -> dict[str, Any]:
+    """Build per-extension config from global config, per-extension section, and env vars.
+
+    Supports:
+    - ``base_config["*"]``: global defaults applied to all extensions
+    - ``base_config[name]`` (and normalized ``name.replace("-", "_")``): extension section
+    - Flat top-level non-dict entries in ``base_config`` (for tests/callers passing a flat dict)
+    - Environment variables ``GRIDSIGHT_EXT_<EXT_UPPER>_<KEY>=value`` (lowercased key)
+    """
+    resolved: dict[str, Any] = {}
+    cfg = base_config if isinstance(base_config, dict) else {}
+
+    # Preserve flat keys passed directly in unit tests
+    for k, v in cfg.items():
+        if k != "*" and not isinstance(v, dict):
+            resolved[k] = v
+
+    if isinstance(cfg.get("*"), dict):
+        resolved.update(cfg["*"])
+
+    for key in (name, name.replace("-", "_")):
+        if isinstance(cfg.get(key), dict):
+            resolved.update(cfg[key])
+
+    slug = re.sub(r"[^A-Za-z0-9]+", "_", name).strip("_").upper()
+    prefix = f"GRIDSIGHT_EXT_{slug}_"
+    for env_key, env_val in os.environ.items():
+        if env_key.startswith(prefix) and len(env_key) > len(prefix):
+            resolved[env_key[len(prefix):].lower()] = env_val
+
+    return resolved
 
 
 class ExtensionRegistry:
@@ -48,7 +84,11 @@ class ExtensionRegistry:
                     )
                     continue
 
-                ext.on_startup(context)
+                ext_context = replace(
+                    context,
+                    config=_resolve_extension_config(manifest.name, context.config),
+                )
+                ext.on_startup(ext_context)
                 self._extensions[manifest.name] = ext
                 self._manifests[manifest.name] = manifest
                 logger.info(
@@ -73,7 +113,11 @@ class ExtensionRegistry:
         if manifest.name in self._extensions:
             logger.warning("Extension %r already registered; ignoring", manifest.name)
             return
-        ext.on_startup(context)
+        ext_context = replace(
+            context,
+            config=_resolve_extension_config(manifest.name, context.config),
+        )
+        ext.on_startup(ext_context)
         self._extensions[manifest.name] = ext
         self._manifests[manifest.name] = manifest
         logger.info(

@@ -125,6 +125,352 @@ TOOL_DEFINITIONS = [
     {
         "type": "function",
         "function": {
+            "name": "refresh_extension",
+            "description": (
+                "Reload an extension's backing data (or all extensions if omitted), "
+                "invalidate stale cached dataset/geometry metadata, refresh DuckDB "
+                "views, and hot-reload the map without restarting GridSight."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "extension": {
+                        "type": "string",
+                        "description": (
+                            "Extension name to refresh (e.g. 'nlr-flf'). Leave empty "
+                            "to refresh all extensions."
+                        ),
+                    },
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_available_plugins",
+            "description": (
+                "List available and installed GridSight plugins, including managed "
+                "binary tools (such as 'torc') and Python extensions (such as 'gat', "
+                "'nlr-flf', 'seds', and any 3rd-party plugins)."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "kind": {
+                        "type": "string",
+                        "enum": ["", "binary", "extension"],
+                        "description": "Optional filter: 'binary', 'extension', or empty for all.",
+                    },
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "install_plugin",
+            "description": (
+                "Install any GridSight plugin by catalog name (e.g. 'torc', 'gat', "
+                "'nlr-flf') or arbitrary 3rd-party pip/git/wheel/zip spec."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "plugin": {
+                        "type": "string",
+                        "description": "Catalog plugin name (e.g. 'torc', 'gat') or pip/git/wheel spec.",
+                    },
+                    "version": {
+                        "type": "string",
+                        "description": "Optional version/release tag (default 'latest').",
+                    },
+                    "archive_path": {
+                        "type": "string",
+                        "description": "Optional local path to an offline release archive.",
+                    },
+                },
+                "required": ["plugin"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_compute_status",
+            "description": (
+                "Check Torc installation status, whether local torc-server is running, "
+                "and list configured Compute Targets (e.g. 'local', 'gila')."
+            ),
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "start_local_torc",
+            "description": "Start GridSight's managed local torc-server instance.",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "stop_local_torc",
+            "description": "Stop GridSight's managed local torc-server instance.",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "upsert_compute_target",
+            "description": (
+                "Create or update a Compute Target (e.g. 'gila' HPC Slurm server) "
+                "for running workflows locally or remotely via Torc."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "Target name (e.g. 'gila')."},
+                    "kind": {
+                        "type": "string",
+                        "enum": ["local", "remote_torc", "slurm"],
+                        "description": "Target execution kind.",
+                    },
+                    "torc_url": {"type": "string", "description": "Torc server API URL."},
+                    "work_dir": {"type": "string", "description": "Scratch/run directory on target."},
+                    "hpc_profile": {"type": "string", "description": "Optional Torc HPC profile name."},
+                    "options": {"type": "object", "description": "Optional target-specific settings."},
+                },
+                "required": ["name"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "delete_compute_target",
+            "description": "Remove a configured non-builtin Compute Target (e.g. an HPC host).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "Target name to remove."},
+                },
+                "required": ["name"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "set_project_hpc_account",
+            "description": (
+                "Assign (or clear when empty) a project-specific Slurm/HPC allocation "
+                "account on a Compute Target (e.g. 'gila'). Overrides the host default "
+                "account whenever workflows run for that project."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "target": {"type": "string", "description": "Compute target name (e.g. 'gila')."},
+                    "project": {"type": "string", "description": "GridSight project name."},
+                    "slurm_account": {
+                        "type": "string",
+                        "description": "Slurm/HPC allocation account (leave empty to remove override).",
+                    },
+                },
+                "required": ["target", "project"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "test_compute_target",
+            "description": (
+                "Test connectivity to a Compute Target (Torc REST API + optional "
+                "SSH/Slurm health check for HPC clusters such as GILA)."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "Target name (default 'local')."},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "sync_workflow_artifacts",
+            "description": (
+                "Pull compact Parquet/GeoJSON/JSON bundles from a remote/HPC workflow "
+                "run into local GridSight storage and hot-reload the extension."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "run_id": {"type": "string", "description": "Run ID to sync."},
+                },
+                "required": ["run_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_workflow_templates",
+            "description": (
+                "List compute workflow templates offered by extensions along with their "
+                "parameter schemas and supported targets."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "extension": {
+                        "type": "string",
+                        "description": "Optional extension name filter (e.g. 'nlr-flf').",
+                    },
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "submit_workflow",
+            "description": (
+                "Submit an extension compute workflow via Torc. GridSight runs it in "
+                "the background and automatically hot-reloads the extension on completion."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "extension": {"type": "string", "description": "Extension name."},
+                    "template": {"type": "string", "description": "Workflow template name."},
+                    "params": {
+                        "type": "object",
+                        "description": "Template parameter key/value pairs.",
+                    },
+                    "target": {
+                        "type": "string",
+                        "description": "Compute target name (default 'local').",
+                    },
+                },
+                "required": ["extension", "template"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_workflow_runs",
+            "description": "List recent GridSight workflow runs executed via Torc.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "limit": {"type": "integer", "description": "Max runs to return (default 20)."},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_workflow_run",
+            "description": "Get detailed status, Torc job states, results, and runner log for a run.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "run_id": {"type": "string", "description": "Run ID returned by submit_workflow."},
+                },
+                "required": ["run_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "wait_for_workflow_run",
+            "description": (
+                "Wait until a Torc workflow run finishes (and GridSight hot-reloads "
+                "its data and DuckDB views) or timeout_seconds elapses. Prefer this "
+                "over repeatedly polling get_workflow_run during autonomous workflows."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "run_id": {"type": "string", "description": "Run ID returned by submit_workflow."},
+                    "timeout_seconds": {
+                        "type": "number",
+                        "description": "Max seconds to wait (default 300).",
+                    },
+                },
+                "required": ["run_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "retry_workflow_run",
+            "description": "Reset failed jobs in Torc and resume a failed workflow run.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "run_id": {"type": "string", "description": "Run ID to retry."},
+                },
+                "required": ["run_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "cancel_workflow_run",
+            "description": "Cancel an active workflow run.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "run_id": {"type": "string", "description": "Run ID to cancel."},
+                },
+                "required": ["run_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_extension_tools",
+            "description": "List domain-specific tools declared by extensions (Capability.TOOLS).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "extension": {"type": "string", "description": "Optional extension name filter."},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "call_extension_tool",
+            "description": "Invoke a domain tool declared by an extension via Capability.TOOLS.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "extension": {"type": "string", "description": "Extension name."},
+                    "tool": {"type": "string", "description": "Tool name from list_extension_tools."},
+                    "arguments": {"type": "object", "description": "JSON arguments for the tool."},
+                },
+                "required": ["extension", "tool"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "set_extension_state",
             "description": (
                 "Enable or disable an extension. Enabling loads its layers, data and "

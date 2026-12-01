@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import Divider from "@mui/material/Divider";
 import Typography from "@mui/material/Typography";
 import List from "@mui/material/List";
@@ -10,20 +10,24 @@ import PaletteIcon from "@mui/icons-material/Palette";
 import HubIcon from "@mui/icons-material/Hub";
 import TuneOutlinedIcon from "@mui/icons-material/TuneOutlined";
 import ExtensionOutlinedIcon from "@mui/icons-material/ExtensionOutlined";
+import PlayCircleOutlineIcon from "@mui/icons-material/PlayCircleOutline";
 import ApiOutlinedIcon from "@mui/icons-material/ApiOutlined";
 import CodeOutlinedIcon from "@mui/icons-material/CodeOutlined";
 import { isTauri } from "../../../lib/desktopBridge.js";
+import { fetchTorcStatus } from "../../../lib/loaders.js";
 
 const ITEMS = [
   { key: "display",          Icon: TuneOutlinedIcon,      label: "Display"           },
   { key: "extensions",       Icon: ExtensionOutlinedIcon, label: "Extensions"        },
+  { key: "compute",          Icon: PlayCircleOutlineIcon, label: "Compute & Runs",   computeOnly: true },
   { key: "agentIntegration", Icon: ApiOutlinedIcon,       label: "Agent Integration", tauriOnly: true },
   { key: "developer",        Icon: CodeOutlinedIcon,      label: "Developer"         },
 ];
 
 /**
  * Sidebar "Tools" list — Color Palettes, Graph view, and per-section
- * settings buttons (Display, Extensions, Agent Integration, Developer).
+ * settings buttons (Display, Extensions, Compute & Runs [desktop only],
+ * Agent Integration, Developer).
  */
 export default function SidebarToolsList({
   showLabels,
@@ -34,6 +38,21 @@ export default function SidebarToolsList({
   onSettingsSectionClick,
 }) {
   const tauri = isTauri();
+  const [computeEnabled, setComputeEnabled] = useState(() => tauri);
+
+  useEffect(() => {
+    let alive = true;
+    fetchTorcStatus()
+      .then((st) => {
+        if (alive && typeof st?.compute_enabled === "boolean") {
+          setComputeEnabled(st.compute_enabled);
+        }
+      })
+      .catch(() => {
+        // Deployed web builds without compute routes stay hidden.
+      });
+    return () => { alive = false; };
+  }, []);
 
   return (
     <>
@@ -69,8 +88,9 @@ export default function SidebarToolsList({
           </Typography>
         )}
 
-        {ITEMS.map(({ key, Icon, label, tauriOnly }) => {
+        {ITEMS.map(({ key, Icon, label, tauriOnly, computeOnly }) => {
           if (tauriOnly && !tauri) return null;
+          if (computeOnly && !computeEnabled) return null;
           const active = openKey === key;
           return (
             <ListItem key={key} disablePadding>

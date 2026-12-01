@@ -24,6 +24,8 @@ import IconButton from "@mui/material/IconButton";
 import MenuItem from "@mui/material/MenuItem";
 import Select from "@mui/material/Select";
 import Slider from "@mui/material/Slider";
+import Switch from "@mui/material/Switch";
+import FormControlLabel from "@mui/material/FormControlLabel";
 import Tooltip from "@mui/material/Tooltip";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import { deleteLayer } from "../../lib/loaders.js";
@@ -428,11 +430,23 @@ export default function LayerFactory({
                       lines (lower = fainter low-loading lines, high-loading lines pop). */}
                 {layer.deck_layer_type === 'TransmissionLayer' && (() => {
                   const cur = genericLayerLocalStyle?.[layer.id] ?? {};
+                  const displayMode = cur.displayMode ?? 'flow';
+                  const showDirection = cur.showDirection ?? true;
+                  const showServiceDrops = cur.showServiceDrops ?? true;
+                  const phaseFilter = cur.phaseFilter ?? 'all';
                   const orange = cur.orangeThreshold ?? 0.85;
                   const red = cur.redThreshold ?? 0.95;
                   const colorMode = cur.colorMode ?? 'piecewise';
+                  const voltageColormap = cur.voltageColormap ?? 'coolwarm';
+                  const voltageDomain = Array.isArray(cur.voltageDomain) ? cur.voltageDomain : [0.92, 1.06];
                   const greyAlphaMax = cur.greyAlphaMax ?? 1.0;
                   const isPiecewise = colorMode === 'piecewise';
+                  const sampleProps = genericLayerGeo?.[layer.id]?.features?.[0]?.properties;
+                  const hasVoltageData =
+                    (layer.layer_datasets || []).some((ld) => ld.role === 'v_from' || ld.role === 'v_to') ||
+                    Boolean(sampleProps?.v_from_pu != null);
+                  const hasServiceDrops = Boolean(sampleProps?.line_class);
+                  const hasPhaseData = Boolean(sampleProps?.phases);
                   const marks = [
                     { value: 0.75, label: '75' },
                     { value: 0.80, label: '80' },
@@ -442,72 +456,182 @@ export default function LayerFactory({
                   ];
                   return (
                     <Stack spacing={1} sx={{ mb: 1.5, px: 1 }}>
-                      {/* Color mode selector */}
+                      {/* Display mode selector (Loading / Voltage drop / Capacity) */}
                       <Stack direction="row" alignItems="center" spacing={1}>
-                        <Typography variant="caption" sx={{ minWidth: 90 }}>Color</Typography>
+                        <Typography variant="caption" sx={{ minWidth: 90 }}>Mode</Typography>
                         <Select
                           size="small"
-                          value={colorMode}
+                          value={displayMode}
                           onChange={(e) =>
-                            onGenericLayerLocalStyleChange?.(layer.id, { ...cur, colorMode: e.target.value })
+                            onGenericLayerLocalStyleChange?.(layer.id, { ...cur, displayMode: e.target.value })
                           }
                           sx={{ flex: 1, fontSize: 12, '& .MuiSelect-select': { py: 0.5 } }}
                         >
-                          <MenuItem value="piecewise">Piecewise (grey/orange/red)</MenuItem>
-                          <MenuItem value="plasma">Plasma</MenuItem>
-                          <MenuItem value="viridis">Viridis</MenuItem>
-                          <MenuItem value="coolwarm">Coolwarm</MenuItem>
-                          <MenuItem value="rdylgn">RdYlGn</MenuItem>
-                          <MenuItem value="loading">Loading (green→red)</MenuItem>
+                          <MenuItem value="flow">Loading (% rating)</MenuItem>
+                          {hasVoltageData && <MenuItem value="voltage">Voltage drop (segment gradient)</MenuItem>}
+                          <MenuItem value="capacity">Capacity (static)</MenuItem>
                         </Select>
                       </Stack>
 
-                      {/* Threshold + unstressed-alpha sliders are piecewise-only.
-                          Continuous colormaps (viridis/plasma/etc.) define color
-                          AND alpha directly from loading, so these knobs don't
-                          apply. */}
-                      {isPiecewise && (
+                      {/* Toggleable flow directionality (reveals rooftop solar backfeed) */}
+                      {displayMode !== 'capacity' && (
+                        <FormControlLabel
+                          control={
+                            <Switch
+                              size="small"
+                              checked={showDirection}
+                              onChange={(e) =>
+                                onGenericLayerLocalStyleChange?.(layer.id, {
+                                  ...cur,
+                                  showDirection: e.target.checked,
+                                })
+                              }
+                            />
+                          }
+                          label={
+                            <Typography variant="caption">
+                              Flow directionality (feeder-wide dim -&gt; bright)
+                            </Typography>
+                          }
+                          sx={{ ml: 0 }}
+                        />
+                      )}
+
+                      {/* Distribution phase filter */}
+                      {hasPhaseData && (
+                        <Stack direction="row" alignItems="center" spacing={1}>
+                          <Typography variant="caption" sx={{ minWidth: 90 }}>Phase</Typography>
+                          <Select
+                            size="small"
+                            value={phaseFilter}
+                            onChange={(e) =>
+                              onGenericLayerLocalStyleChange?.(layer.id, {
+                                ...cur,
+                                phaseFilter: e.target.value,
+                              })
+                            }
+                            sx={{ flex: 1, fontSize: 12, '& .MuiSelect-select': { py: 0.5 } }}
+                          >
+                            <MenuItem value="all">All phases</MenuItem>
+                            <MenuItem value="ABC">3-Phase (ABC)</MenuItem>
+                            <MenuItem value="A">Phase A (incl. ABC)</MenuItem>
+                            <MenuItem value="B">Phase B (incl. ABC)</MenuItem>
+                            <MenuItem value="C">Phase C (incl. ABC)</MenuItem>
+                            <MenuItem value="CT">Service drops (CT)</MenuItem>
+                          </Select>
+                        </Stack>
+                      )}
+
+                      {displayMode === 'voltage' && (
                         <>
                           <Stack direction="row" alignItems="center" spacing={1}>
-                            <Typography variant="caption" sx={{ minWidth: 140, lineHeight: 1.2 }}>
-                              Stress &gt; {Math.round(orange * 100)}%<br/>Overload &gt; {Math.round(red * 100)}%
-                            </Typography>
-                            <Slider
+                            <Typography variant="caption" sx={{ minWidth: 90 }}>Palette</Typography>
+                            <Select
                               size="small"
-                              min={0}
-                              max={1}
-                              step={0.01}
-                              marks={marks}
-                              value={[orange, red]}
-                              disableSwap
-                              onChange={(_, v) => {
-                                const [o, r] = v;
+                              value={voltageColormap}
+                              onChange={(e) =>
                                 onGenericLayerLocalStyleChange?.(layer.id, {
-                                  ...cur, orangeThreshold: o, redThreshold: r,
-                                });
-                              }}
-                              sx={{
-                                '& .MuiSlider-markLabel': { fontSize: 10, top: 18 },
-                                '& .MuiSlider-mark': { height: 6 },
-                              }}
-                            />
+                                  ...cur,
+                                  voltageColormap: e.target.value,
+                                })
+                              }
+                              sx={{ flex: 1, fontSize: 12, '& .MuiSelect-select': { py: 0.5 } }}
+                            >
+                              <MenuItem value="coolwarm">Coolwarm (low blue -&gt; high red)</MenuItem>
+                              <MenuItem value="rdylgn">RdYlGn (low red -&gt; high green)</MenuItem>
+                              <MenuItem value="viridis">Viridis</MenuItem>
+                              <MenuItem value="plasma">Plasma</MenuItem>
+                            </Select>
                           </Stack>
-
                           <Stack direction="row" alignItems="center" spacing={1}>
-                            <Typography variant="caption" sx={{ minWidth: 140 }}>
-                              Unstressed alpha {Math.round(greyAlphaMax * 100)}%
+                            <Typography variant="caption" sx={{ minWidth: 120, lineHeight: 1.2 }}>
+                              Voltage (p.u.)<br/>
+                              {Number(voltageDomain[0]).toFixed(2)} – {Number(voltageDomain[1]).toFixed(2)}
                             </Typography>
                             <Slider
                               size="small"
-                              min={0}
-                              max={1}
-                              step={0.05}
-                              value={greyAlphaMax}
+                              min={0.85}
+                              max={1.12}
+                              step={0.01}
+                              value={[Number(voltageDomain[0]), Number(voltageDomain[1])]}
+                              disableSwap
                               onChange={(_, v) =>
-                                onGenericLayerLocalStyleChange?.(layer.id, { ...cur, greyAlphaMax: v })
+                                onGenericLayerLocalStyleChange?.(layer.id, {
+                                  ...cur,
+                                  voltageDomain: v,
+                                })
                               }
                             />
                           </Stack>
+                        </>
+                      )}
+
+                      {/* Loading color mode selector */}
+                      {displayMode === 'flow' && (
+                        <>
+                          <Stack direction="row" alignItems="center" spacing={1}>
+                            <Typography variant="caption" sx={{ minWidth: 90 }}>Color</Typography>
+                            <Select
+                              size="small"
+                              value={colorMode}
+                              onChange={(e) =>
+                                onGenericLayerLocalStyleChange?.(layer.id, { ...cur, colorMode: e.target.value })
+                              }
+                              sx={{ flex: 1, fontSize: 12, '& .MuiSelect-select': { py: 0.5 } }}
+                            >
+                              <MenuItem value="piecewise">Piecewise (grey/orange/red)</MenuItem>
+                              <MenuItem value="plasma">Plasma</MenuItem>
+                              <MenuItem value="viridis">Viridis</MenuItem>
+                              <MenuItem value="coolwarm">Coolwarm</MenuItem>
+                              <MenuItem value="rdylgn">RdYlGn</MenuItem>
+                              <MenuItem value="loading">Loading (green→red)</MenuItem>
+                            </Select>
+                          </Stack>
+
+                          {isPiecewise && (
+                            <>
+                              <Stack direction="row" alignItems="center" spacing={1}>
+                                <Typography variant="caption" sx={{ minWidth: 140, lineHeight: 1.2 }}>
+                                  Stress &gt; {Math.round(orange * 100)}%<br/>Overload &gt; {Math.round(red * 100)}%
+                                </Typography>
+                                <Slider
+                                  size="small"
+                                  min={0}
+                                  max={1}
+                                  step={0.01}
+                                  marks={marks}
+                                  value={[orange, red]}
+                                  disableSwap
+                                  onChange={(_, v) => {
+                                    const [o, r] = v;
+                                    onGenericLayerLocalStyleChange?.(layer.id, {
+                                      ...cur, orangeThreshold: o, redThreshold: r,
+                                    });
+                                  }}
+                                  sx={{
+                                    '& .MuiSlider-markLabel': { fontSize: 10, top: 18 },
+                                    '& .MuiSlider-mark': { height: 6 },
+                                  }}
+                                />
+                              </Stack>
+
+                              <Stack direction="row" alignItems="center" spacing={1}>
+                                <Typography variant="caption" sx={{ minWidth: 140 }}>
+                                  Unstressed alpha {Math.round(greyAlphaMax * 100)}%
+                                </Typography>
+                                <Slider
+                                  size="small"
+                                  min={0}
+                                  max={1}
+                                  step={0.05}
+                                  value={greyAlphaMax}
+                                  onChange={(_, v) =>
+                                    onGenericLayerLocalStyleChange?.(layer.id, { ...cur, greyAlphaMax: v })
+                                  }
+                                />
+                              </Stack>
+                            </>
+                          )}
                         </>
                       )}
                     </Stack>

@@ -894,10 +894,25 @@ export default function GenericLayerStyler({
         <RadioGroup row value={localStyle.displayMode ?? 'flow'}
           onChange={e => update({ displayMode: e.target.value })}>
           <FormControlLabel value="flow" control={<Radio size="small" />}
-            label={<Typography variant="caption">Flow (animated)</Typography>} />
+            label={<Typography variant="caption">Loading</Typography>} />
+          <FormControlLabel value="voltage" control={<Radio size="small" />}
+            label={<Typography variant="caption">Voltage drop</Typography>} />
           <FormControlLabel value="capacity" control={<Radio size="small" />}
-            label={<Typography variant="caption">Capacity (static)</Typography>} />
+            label={<Typography variant="caption">Capacity</Typography>} />
         </RadioGroup>
+        {(localStyle.displayMode ?? 'flow') !== 'capacity' && (
+          <FormControlLabel
+            control={
+              <Switch
+                size="small"
+                checked={localStyle.showDirection ?? true}
+                onChange={e => update({ showDirection: e.target.checked })}
+              />
+            }
+            label={<Typography variant="caption">Show flow directionality (dim -&gt; bright)</Typography>}
+            sx={{ mt: 0.5 }}
+          />
+        )}
         {(localStyle.displayMode ?? 'flow') === 'capacity' && (<>
           <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 1, mb: 1 }}>
             <Typography variant="caption" sx={{ minWidth: 72 }}>Color by</Typography>

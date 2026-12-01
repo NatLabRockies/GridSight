@@ -20,14 +20,16 @@ from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
 import db
+from gridsight.extensions import Capability
 from lib.auth import require_api_key
 from lib.extensions.duckdb_engine import DuckDBEngine
 from lib.extensions.registry import ExtensionRegistry
 from lib.extensions.storage_adapter import ExtensionStorageAdapter
-from lib.internal import sync_extension_data
+from lib.internal import seed_metadata_descriptions, sync_extension_data
 from lib.lineage import LineageManager
 from lib.responses import make_response
 from lib.streaming_multipart import stream_multipart_to_dir
+from lib.sync import sync_manager
 from models.orm import (
     CategoryMap, Dataset, GeometryFile, Layer, LayerDataset, LayerStyleMapping,
     Project, Scenario, User, UserExtensionPref,
@@ -147,6 +149,76 @@ async def getExtensionPreferences(request: Request, session: Session = Depends(d
             "state": prefs.get(m.name, "enabled"),
         })
     return make_response(result)
+
+
+def refresh_extension_runtime(app_state, ext_name: str) -> dict:
+    """Reload one extension's backing data, ORM metadata, and DuckDB views."""
+    registry: ExtensionRegistry = app_state.extension_registry
+    ext = registry.get(ext_name)
+    if ext is None:
+        raise KeyError(ext_name)
+
+    if hasattr(ext, "on_refresh"):
+        ext.on_refresh()
+    elif hasattr(ext, "reload"):
+        ext.reload()
+
+    sync_extension_data(registry, extension_name=ext_name)
+
+    manifest = registry.get_manifest(ext_name)
+    if manifest and Capability.DUCKDB_TABLES in manifest.capabilities:
+        engine: DuckDBEngine = app_state.duckdb_engine
+        engine.refresh_extension(ext_name, ext)
+
+    seed_metadata_descriptions(registry, extension_name=ext_name)
+
+    projects = [
+        {
+            "name": p.name,
+            "scenarios": [s.name for s in ext.list_scenarios(p.name)],
+        }
+        for p in ext.list_projects()
+    ]
+    return {
+        "extension": ext_name,
+        "projects": projects,
+    }
+
+
+@router.post("/api/extensions/refresh")
+async def refreshAllExtensions(request: Request, _=Depends(require_api_key)):
+    """Refresh all registered extensions and broadcast live UI reload."""
+    registry: ExtensionRegistry = request.app.state.extension_registry
+    refreshed = []
+    errors = {}
+    for ext_name, _ext in registry.items():
+        try:
+            refreshed.append(refresh_extension_runtime(request.app.state, ext_name))
+        except Exception as e:
+            logger.exception("Failed to refresh extension %s", ext_name)
+            errors[ext_name] = str(e)
+    await sync_manager.inject(
+        "mcp",
+        {"type": "extensions-changed", "extension": "*", "reason": "refresh"},
+    )
+    return make_response({"refreshed": refreshed, "errors": errors})
+
+
+@router.post("/api/extensions/{ext_name}/refresh")
+async def refreshExtension(ext_name: str, request: Request, _=Depends(require_api_key)):
+    """Refresh one extension's backing data, invalidate stale caches, and notify UIs."""
+    try:
+        summary = refresh_extension_runtime(request.app.state, ext_name)
+    except KeyError:
+        raise HTTPException(404, f"Extension {ext_name} not found")
+    except Exception as e:
+        logger.exception("Failed to refresh extension %s", ext_name)
+        raise HTTPException(500, f"Refresh failed for {ext_name}: {e}")
+    await sync_manager.inject(
+        "mcp",
+        {"type": "extensions-changed", "extension": ext_name, "reason": "refresh"},
+    )
+    return make_response(summary)
 
 
 @router.patch("/api/extensions/{ext_name}/preference")
@@ -410,7 +482,7 @@ async def handleExtensionUpload(ext_name: str, spec_name: str, request: Request,
         try:
             result = ext.handle_upload(spec_name, file_paths, form_data)
             if result.success:
-                sync_extension_data(registry)
+                sync_extension_data(registry, extension_name=ext_name)
                 try:
                     engine: DuckDBEngine = app_state.duckdb_engine
                     engine.refresh_extension(ext_name, ext)
@@ -515,7 +587,7 @@ async def handleExtensionUploadLocal(ext_name: str, spec_name: str, request: Req
         try:
             result = ext.handle_upload(spec_name, file_paths, form_data)
             if result.success:
-                sync_extension_data(registry)
+                sync_extension_data(registry, extension_name=ext_name)
                 try:
                     engine: DuckDBEngine = app_state.duckdb_engine
                     engine.refresh_extension(ext_name, ext)

@@ -78,6 +78,7 @@ from lib.responses import make_response  # noqa: E402,F401 — re-exported for b
 from lib.extensions.registry import ExtensionRegistry  # noqa: E402
 from lib.extensions.duckdb_engine import DuckDBEngine  # noqa: E402
 from lib.extensions.storage_adapter import ExtensionStorageAdapter  # noqa: E402
+from lib.compute import TorcManager  # noqa: E402
 from lib.lineage import LineageManager  # noqa: E402
 from lib.internal import sync_extension_data, seed_metadata_descriptions  # noqa: E402
 
@@ -102,8 +103,24 @@ async def lifespan(app: FastAPI):
     registry = ExtensionRegistry()
     lineage_manager = LineageManager(get_session=db.get_session)
 
+    data_dir = os.environ.get("DATA_DIR", "./data")
+    ext_config: dict = {}
+    cfg_path = os.environ.get("GRIDSIGHT_EXTENSION_CONFIG") or os.path.join(
+        data_dir, "extensions_config.json"
+    )
+    if cfg_path and os.path.isfile(cfg_path):
+        try:
+            import json as _json
+            with open(cfg_path, encoding="utf-8") as fh:
+                parsed = _json.load(fh)
+            if isinstance(parsed, dict):
+                ext_config = parsed
+        except Exception:
+            logger.warning("Failed to load extension config from %s", cfg_path, exc_info=True)
+
     context = ExtensionContext(
-        data_dir=os.environ.get("DATA_DIR", "./data"),
+        data_dir=data_dir,
+        config=ext_config,
         duckdb_conn=duckdb_engine.conn,
         duckdb_lock=duckdb_engine.lock,
         get_db_session=db.get_session,
@@ -168,12 +185,22 @@ async def lifespan(app: FastAPI):
     app.state.extension_registry = registry
     app.state.duckdb_engine = duckdb_engine
     app.state.extension_storage = ExtensionStorageAdapter(registry)
+    torc_manager = TorcManager(data_dir=data_dir)
+    import asyncio as _asyncio
+    try:
+        torc_manager.bind_event_loop(_asyncio.get_running_loop())
+    except RuntimeError:
+        pass
+    app.state.torc_manager = torc_manager
     import lib.ai.tools as _ai_tools
     _ai_tools.EXTENSION_STORAGE = app.state.extension_storage
+    _ai_tools.TORC_MANAGER = torc_manager
+    _ai_tools.APP_STATE = app.state
     app.state.lineage_manager = lineage_manager
 
     yield
 
+    torc_manager.stop_local_server()
     registry.shutdown_all()
     duckdb_engine.close()
     db.save_to_disk()
@@ -250,9 +277,11 @@ from routes import (  # noqa: E402
     lineage,
     misc,
     perspectives,
+    plugins,
     preferences,
     projects,
     sync,
+    workflows,
 )
 
 # Desktop-only: MCP inject bridge. Excluded from container builds where
@@ -270,6 +299,8 @@ app.include_router(geometry.router)
 app.include_router(datasets.router)
 app.include_router(layers.router)
 app.include_router(category_maps.router)
+app.include_router(plugins.router)
+app.include_router(workflows.router)
 app.include_router(extensions.router)
 app.include_router(perspectives.router)
 app.include_router(preferences.router)

@@ -19,22 +19,56 @@ from models.orm import (
 logger = logging.getLogger("gridsight")
 
 
-def sync_extension_data(registry: ExtensionRegistry):
-    """Sync extension-provided projects, scenarios, geometries, and datasets into the ORM."""
+def sync_extension_data(
+    registry: ExtensionRegistry,
+    extension_name: str | None = None,
+):
+    """Sync extension-provided projects, scenarios, geometries, and datasets into the ORM.
+
+    When ``extension_name`` is given, only that extension is synced; otherwise
+    all registered extensions are synced. Existing metadata rows are updated in
+    place, cached ``Dataset.time_meta_json`` is invalidated so partition
+    metadata is re-read on next access, and stale extension-owned rows that the
+    extension no longer reports are pruned safely.
+    """
     session = db.get_session()
     try:
-        for ext_name, ext in registry.items():
+        if extension_name is not None:
+            ext_obj = registry.get(extension_name)
+            targets = [(extension_name, ext_obj)] if ext_obj is not None else []
+        else:
+            targets = list(registry.items())
+
+        live_projects: dict[str, set[str]] = {}
+        live_scenarios: dict[str, set[tuple[str, str]]] = {}
+        live_geos: dict[str, set[str]] = {}
+        live_datasets: dict[str, set[str]] = {}
+        live_cmaps: dict[str, set[str]] = {}
+        live_layers: dict[str, set[tuple[str, str, str]]] = {}
+
+        for ext_name, ext in targets:
             manifest = registry.get_manifest(ext_name)
             if not manifest:
                 continue
 
+            live_projects[ext_name] = set()
+            live_scenarios[ext_name] = set()
+            live_geos[ext_name] = set()
+            live_datasets[ext_name] = set()
+            live_cmaps[ext_name] = set()
+            live_layers[ext_name] = set()
+
             for ext_proj in ext.list_projects():
+                live_projects[ext_name].add(ext_proj.name)
                 proj = (
                     session.query(Project)
                     .filter(Project.name == ext_proj.name, Project.extension_name == ext_name)
                     .first()
                 )
-                if not proj:
+                if proj:
+                    proj.display_name = ext_proj.display_name
+                    proj.description = ext_proj.description
+                else:
                     proj = Project(
                         name=ext_proj.name,
                         owner="extension",
@@ -54,6 +88,7 @@ def sync_extension_data(registry: ExtensionRegistry):
                         session.add(ProjectTag(project_id=proj.id, tag=tag))
 
                 for ext_scen in ext.list_scenarios(ext_proj.name):
+                    live_scenarios[ext_name].add((ext_proj.name, ext_scen.name))
                     scen = (
                         session.query(Scenario)
                         .filter(
@@ -62,7 +97,10 @@ def sync_extension_data(registry: ExtensionRegistry):
                         )
                         .first()
                     )
-                    if not scen:
+                    if scen:
+                        scen.display_name = ext_scen.display_name
+                        scen.description = ext_scen.description
+                    else:
                         scen = Scenario(
                             project_id=proj.id,
                             name=ext_scen.name,
@@ -73,6 +111,7 @@ def sync_extension_data(registry: ExtensionRegistry):
                         session.flush()
 
                     for geo_desc in ext.list_geometries(ext_proj.name, ext_scen.name):
+                        live_geos[ext_name].add(geo_desc.name)
                         existing = (
                             session.query(GeometryFile)
                             .filter(
@@ -81,7 +120,14 @@ def sync_extension_data(registry: ExtensionRegistry):
                             )
                             .first()
                         )
-                        if not existing:
+                        geo_scope = "global" if getattr(geo_desc, "shared", False) else "extension"
+                        if existing:
+                            existing.name = geo_desc.display_name
+                            existing.format = geo_desc.format
+                            existing.join_key = geo_desc.join_key
+                            existing.description = geo_desc.description
+                            existing.scope = geo_scope
+                        else:
                             geo = GeometryFile(
                                 name=geo_desc.display_name,
                                 content_hash="",
@@ -90,11 +136,12 @@ def sync_extension_data(registry: ExtensionRegistry):
                                 description=geo_desc.description,
                                 extension_name=ext_name,
                                 extension_ref=geo_desc.name,
-                                scope="global" if getattr(geo_desc, "shared", False) else "extension",
+                                scope=geo_scope,
                             )
                             session.add(geo)
 
                     for ds_desc in ext.list_datasets(ext_proj.name, ext_scen.name):
+                        live_datasets[ext_name].add(ds_desc.name)
                         existing = (
                             session.query(Dataset)
                             .filter(
@@ -111,6 +158,9 @@ def sync_extension_data(registry: ExtensionRegistry):
                             existing.timestamp_col = ds_desc.timestamp_col
                             existing.description = ds_desc.description
                             existing.scope = ds_scope
+                            # Invalidate cached partition/time metadata so
+                            # re-exported bundles serve fresh dates and columns.
+                            existing.time_meta_json = None
                         else:
                             session.add(Dataset(
                                 name=ds_desc.display_name,
@@ -125,6 +175,7 @@ def sync_extension_data(registry: ExtensionRegistry):
                             ))
 
                     for cm_desc in ext.list_category_maps(ext_proj.name, ext_scen.name):
+                        live_cmaps[ext_name].add(cm_desc.name)
                         existing = (
                             session.query(CategoryMap)
                             .filter(
@@ -133,14 +184,22 @@ def sync_extension_data(registry: ExtensionRegistry):
                             )
                             .first()
                         )
-                        if not existing:
+                        colors_json = json.dumps(cm_desc.colors) if cm_desc.colors else None
+                        if existing:
+                            existing.name = cm_desc.name
+                            existing.display_name = cm_desc.display_name
+                            existing.description = cm_desc.description
+                            existing.entity_column = cm_desc.entity_column
+                            existing.category_column = cm_desc.category_column
+                            existing.colors_json = colors_json
+                        else:
                             cm = CategoryMap(
                                 name=cm_desc.name,
                                 display_name=cm_desc.display_name,
                                 description=cm_desc.description,
                                 entity_column=cm_desc.entity_column,
                                 category_column=cm_desc.category_column,
-                                colors_json=json.dumps(cm_desc.colors) if cm_desc.colors else None,
+                                colors_json=colors_json,
                                 extension_name=ext_name,
                                 extension_ref=cm_desc.name,
                             )
@@ -148,7 +207,9 @@ def sync_extension_data(registry: ExtensionRegistry):
 
         session.commit()
 
-        for ext_name, ext in registry.items():
+        for ext_name, ext in targets:
+            if ext_name not in live_projects:
+                continue
             for ext_proj in ext.list_projects():
                 proj = (
                     session.query(Project)
@@ -168,7 +229,9 @@ def sync_extension_data(registry: ExtensionRegistry):
 
                     layer_defs = ext.list_layers(ext_proj.name, ext_scen.name)
                     for layer_def in layer_defs:
+                        live_layers[ext_name].add((ext_proj.name, ext_scen.name, layer_def.name))
                         geo_ref = f"__layer_geo__{layer_def.name}"
+                        live_geos[ext_name].add(geo_ref)
                         geo = (
                             session.query(GeometryFile)
                             .filter(
@@ -177,7 +240,10 @@ def sync_extension_data(registry: ExtensionRegistry):
                             )
                             .first()
                         )
-                        if not geo:
+                        if geo:
+                            geo.name = f"{layer_def.display_name} Geometry"
+                            geo.join_key = layer_def.geom_join_key
+                        else:
                             geo = GeometryFile(
                                 name=f"{layer_def.display_name} Geometry",
                                 content_hash="",
@@ -307,7 +373,9 @@ def sync_extension_data(registry: ExtensionRegistry):
 
         session.commit()
 
-        for ext_name, ext in registry.items():
+        for ext_name, ext in targets:
+            if ext_name not in live_projects:
+                continue
             default_layers = ext.list_default_layers()
             logging.info("Extension %s returned %d default layers", ext_name, len(default_layers))
             for layer_cfg in default_layers:
@@ -349,6 +417,7 @@ def sync_extension_data(registry: ExtensionRegistry):
                 for proj in ext_projects:
                     scenarios = session.query(Scenario).filter(Scenario.project_id == proj.id).all()
                     for scen in scenarios:
+                        live_layers[ext_name].add((proj.name, scen.name, layer_cfg.name))
                         existing = (
                             session.query(Layer)
                             .filter(
@@ -419,6 +488,89 @@ def sync_extension_data(registry: ExtensionRegistry):
                             layer_cfg.name, proj.name, scen.name,
                         )
 
+        session.flush()
+
+        # Prune stale extension-owned rows (renamed/removed bundles, layers,
+        # datasets, geometries, scenarios, projects) while preserving user-created
+        # layers and any geometry/dataset still referenced by another layer.
+        for ext_name in live_projects:
+            ext_projs = (
+                session.query(Project)
+                .filter(Project.extension_name == ext_name)
+                .all()
+            )
+            for proj in ext_projs:
+                scens = session.query(Scenario).filter(Scenario.project_id == proj.id).all()
+                for scen in scens:
+                    deleted_any = False
+                    for layer in list(scen.layers):
+                        if (
+                            layer.source_extension == ext_name
+                            and (proj.name, scen.name, layer.name) not in live_layers[ext_name]
+                        ):
+                            session.delete(layer)
+                            deleted_any = True
+                    if deleted_any:
+                        session.flush()
+                        session.expire(scen, ["layers"])
+                    if (proj.name, scen.name) not in live_scenarios[ext_name]:
+                        remaining_layers = (
+                            session.query(Layer).filter(Layer.scenario_id == scen.id).count()
+                        )
+                        if remaining_layers == 0:
+                            session.delete(scen)
+                session.flush()
+                session.expire(proj, ["scenarios"])
+                if proj.name not in live_projects[ext_name]:
+                    remaining_scens = (
+                        session.query(Scenario).filter(Scenario.project_id == proj.id).count()
+                    )
+                    if remaining_scens == 0:
+                        session.delete(proj)
+            session.flush()
+
+            for ds in (
+                session.query(Dataset)
+                .filter(Dataset.extension_name == ext_name)
+                .all()
+            ):
+                if ds.extension_ref not in live_datasets[ext_name]:
+                    in_use = (
+                        session.query(LayerDataset)
+                        .filter(LayerDataset.dataset_id == ds.id)
+                        .count()
+                    )
+                    if in_use == 0:
+                        session.delete(ds)
+
+            for geo in (
+                session.query(GeometryFile)
+                .filter(GeometryFile.extension_name == ext_name)
+                .all()
+            ):
+                if geo.extension_ref not in live_geos[ext_name]:
+                    in_use = (
+                        session.query(Layer)
+                        .filter(Layer.geometry_id == geo.id)
+                        .count()
+                    )
+                    if in_use == 0:
+                        session.delete(geo)
+
+            for cm in (
+                session.query(CategoryMap)
+                .filter(CategoryMap.extension_name == ext_name)
+                .all()
+            ):
+                if cm.extension_ref not in live_cmaps[ext_name]:
+                    in_use = (
+                        session.query(LayerStyleMapping)
+                        .filter(LayerStyleMapping.category_map_id == cm.id)
+                        .count()
+                    )
+                    if in_use == 0:
+                        session.delete(cm)
+
         session.commit()
         db.save_to_disk()
     except Exception:
@@ -428,13 +580,22 @@ def sync_extension_data(registry: ExtensionRegistry):
         session.close()
 
 
-def seed_metadata_descriptions(registry: ExtensionRegistry):
-    """Seed table/column descriptions from extension AISchema on startup."""
+def seed_metadata_descriptions(
+    registry: ExtensionRegistry,
+    extension_name: str | None = None,
+):
+    """Seed or update table/column descriptions from extension AISchema."""
     from models.orm import TableDescription, ColumnDescription
 
     session = db.get_session()
     try:
-        for ext_name, ext in registry.items():
+        if extension_name is not None:
+            ext_obj = registry.get(extension_name)
+            targets = [(extension_name, ext_obj)] if ext_obj is not None else []
+        else:
+            targets = list(registry.items())
+
+        for ext_name, ext in targets:
             ai_schema = ext.get_ai_schema()
             if not ai_schema:
                 continue
@@ -460,6 +621,8 @@ def seed_metadata_descriptions(registry: ExtensionRegistry):
                             source="extension",
                         )
                         session.add(cd)
+                elif existing.source == "extension" and existing.extension_name == ext_name:
+                    existing.description = table_schema.description
         session.commit()
         db.save_to_disk()
     except Exception:

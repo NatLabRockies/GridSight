@@ -62,6 +62,10 @@ export class TimeseriesBuffer {
     this.dateOffsets = {};
     /** @type {number} */
     this.totalRows = 0;
+    /** @type {string|null} Optional dataset timezone (e.g. "UTC") */
+    this.timezone = null;
+    /** @type {number|null} Optional step resolution in seconds */
+    this.resolutionSeconds = null;
 
     /**
      * The latest row of entity data, updated in-place by getDataAtIndex().
@@ -118,6 +122,8 @@ export class TimeseriesBuffer {
     this.dates = info.dates ?? [];
     this.entityColumns = info.entity_columns ?? [];
     this.rowCounts = info.row_counts ?? {};
+    this.timezone = info.timezone ?? null;
+    this.resolutionSeconds = info.resolution_seconds ?? null;
 
     // Compute cumulative offsets so we can map a global index → (date, row).
     let offset = 0;

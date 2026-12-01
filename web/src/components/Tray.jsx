@@ -3,6 +3,7 @@ import ClockController from "./controllers/clockController.jsx";
 import LayerFactory from "./controllers/Layers.jsx";
 import DataManager from "./controllers/DataManager.jsx";
 import InputControlPanel from "./controllers/InputControlPanel.jsx";
+import ComputeSettings from "./controllers/ComputeSettings.jsx";
 import {
   DisplaySettings,
   ExtensionsSettings,
@@ -40,6 +41,7 @@ export default function Tray({
   onLayerActions,
   inputControlRefreshKey,
   onExtensionPrefChanged,
+  onSelectScenario,
   onAskAI,
   onPopoutLegend,
   onQuickStyleOpen,
@@ -129,6 +131,12 @@ export default function Tray({
           <ExtensionsSettings
             onExtensionPrefChanged={onExtensionPrefChanged}
           />
+        )}
+      </Box>
+
+      <Box sx={{ width: "100%", boxShadow: 3 }}>
+        {trayFlags.compute && (
+          <ComputeSettings onSelectScenario={onSelectScenario} />
         )}
       </Box>
 

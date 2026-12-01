@@ -25,6 +25,9 @@ class ChatContext:
     conversation_id: str
     ai_model: str
     user_id: int | None = None
+    autonomous: bool = False
+    max_workflow_runs: int | None = None
+    workflow_runs_submitted: int = 0
 
 # -- OpenAI-format tool definitions (consumed by ollama_client) --
 
@@ -67,6 +70,48 @@ def execute_tool(
             return _exec_list_extensions(registry, db)
         elif tool_name == "set_extension_state":
             return _exec_set_extension_state(arguments, registry, db)
+        elif tool_name == "refresh_extension":
+            return _exec_refresh_extension(arguments, duckdb_engine, registry)
+        elif tool_name == "list_available_plugins":
+            return _exec_list_available_plugins(arguments, duckdb_engine, registry)
+        elif tool_name == "install_plugin":
+            return _exec_install_plugin(arguments, duckdb_engine, registry)
+        elif tool_name == "get_compute_status":
+            return _exec_get_compute_status()
+        elif tool_name == "start_local_torc":
+            return _exec_start_local_torc()
+        elif tool_name == "stop_local_torc":
+            return _exec_stop_local_torc()
+        elif tool_name == "upsert_compute_target":
+            return _exec_upsert_compute_target(arguments)
+        elif tool_name == "delete_compute_target":
+            return _exec_delete_compute_target(arguments)
+        elif tool_name == "set_project_hpc_account":
+            return _exec_set_project_hpc_account(arguments)
+        elif tool_name == "test_compute_target":
+            return _exec_test_compute_target(arguments)
+        elif tool_name == "sync_workflow_artifacts":
+            return _exec_sync_workflow_artifacts(arguments, duckdb_engine, registry)
+        elif tool_name == "list_workflow_templates":
+            return _exec_list_workflow_templates(arguments, registry)
+        elif tool_name == "submit_workflow":
+            return _exec_submit_workflow(
+                arguments, duckdb_engine, registry, chat_context=chat_context,
+            )
+        elif tool_name == "list_workflow_runs":
+            return _exec_list_workflow_runs(arguments)
+        elif tool_name == "get_workflow_run":
+            return _exec_get_workflow_run(arguments)
+        elif tool_name == "wait_for_workflow_run":
+            return _exec_wait_for_workflow_run(arguments)
+        elif tool_name == "retry_workflow_run":
+            return _exec_retry_workflow_run(arguments, duckdb_engine, registry)
+        elif tool_name == "cancel_workflow_run":
+            return _exec_cancel_workflow_run(arguments)
+        elif tool_name == "list_extension_tools":
+            return _exec_list_extension_tools(arguments, registry)
+        elif tool_name == "call_extension_tool":
+            return _exec_call_extension_tool(arguments, registry)
         elif tool_name == "set_input_controls":
             return _exec_set_input_controls(
                 arguments, registry,
@@ -637,6 +682,334 @@ def _exec_list_extensions(registry: ExtensionRegistry, db: Any | None) -> str:
             "context. Enable it with set_extension_state before trying to use it."
         ),
     }, default=str)
+
+
+TORC_MANAGER: Any | None = None
+APP_STATE: Any | None = None
+
+
+def _exec_list_available_plugins(
+    args: dict,
+    duckdb_engine: DuckDBEngine,
+    registry: ExtensionRegistry,
+) -> str:
+    from types import SimpleNamespace
+    from lib.plugins import list_available_plugins
+
+    state = APP_STATE or SimpleNamespace(
+        extension_registry=registry,
+        duckdb_engine=duckdb_engine,
+        torc_manager=TORC_MANAGER,
+    )
+    kind = (args.get("kind") or "").strip() or None
+    return json.dumps({"plugins": list_available_plugins(state, kind=kind)}, default=str)
+
+
+def _exec_install_plugin(
+    args: dict,
+    duckdb_engine: DuckDBEngine,
+    registry: ExtensionRegistry,
+) -> str:
+    from types import SimpleNamespace
+    from lib.plugins import install_plugin
+
+    state = APP_STATE or SimpleNamespace(
+        extension_registry=registry,
+        duckdb_engine=duckdb_engine,
+        torc_manager=TORC_MANAGER,
+    )
+    try:
+        res = install_plugin(
+            state,
+            args["plugin"],
+            version=(args.get("version") or "latest"),
+            archive_path=args.get("archive_path") or None,
+        )
+        return json.dumps(res, default=str)
+    except Exception as e:
+        return json.dumps({"error": str(e)})
+
+
+def _exec_get_compute_status() -> str:
+    if TORC_MANAGER is None:
+        return json.dumps({"error": "Compute manager (Torc) is not initialized"})
+    return json.dumps(TORC_MANAGER.status(), default=str)
+
+
+def _exec_start_local_torc() -> str:
+    if TORC_MANAGER is None:
+        return json.dumps({"error": "Compute manager (Torc) is not initialized"})
+    try:
+        url = TORC_MANAGER.ensure_local_server()
+        return json.dumps({"server_url": url, "status": TORC_MANAGER.status()}, default=str)
+    except Exception as e:
+        return json.dumps({"error": str(e)})
+
+
+def _exec_stop_local_torc() -> str:
+    if TORC_MANAGER is None:
+        return json.dumps({"error": "Compute manager (Torc) is not initialized"})
+    TORC_MANAGER.stop_local_server()
+    return json.dumps(TORC_MANAGER.status(), default=str)
+
+
+def _exec_upsert_compute_target(args: dict) -> str:
+    if TORC_MANAGER is None:
+        return json.dumps({"error": "Compute manager (Torc) is not initialized"})
+    try:
+        return json.dumps(TORC_MANAGER.upsert_target(args), default=str)
+    except Exception as e:
+        return json.dumps({"error": str(e)})
+
+
+def _exec_delete_compute_target(args: dict) -> str:
+    if TORC_MANAGER is None:
+        return json.dumps({"error": "Compute manager (Torc) is not initialized"})
+    try:
+        name = (args.get("name") or "").strip()
+        TORC_MANAGER.delete_target(name)
+        return json.dumps({"deleted": name})
+    except Exception as e:
+        return json.dumps({"error": str(e)})
+
+
+def _exec_set_project_hpc_account(args: dict) -> str:
+    if TORC_MANAGER is None:
+        return json.dumps({"error": "Compute manager (Torc) is not initialized"})
+    try:
+        return json.dumps(
+            TORC_MANAGER.set_project_account(
+                (args.get("target") or "").strip(),
+                (args.get("project") or "").strip(),
+                args.get("slurm_account", ""),
+            ),
+            default=str,
+        )
+    except Exception as e:
+        return json.dumps({"error": str(e)})
+
+
+def _exec_test_compute_target(args: dict) -> str:
+    if TORC_MANAGER is None:
+        return json.dumps({"error": "Compute manager (Torc) is not initialized"})
+    try:
+        name = (args.get("name") or "local").strip()
+        return json.dumps(TORC_MANAGER.test_target(name), default=str)
+    except Exception as e:
+        return json.dumps({"error": str(e)})
+
+
+def _exec_sync_workflow_artifacts(
+    args: dict,
+    duckdb_engine: DuckDBEngine,
+    registry: ExtensionRegistry,
+) -> str:
+    from types import SimpleNamespace
+
+    if TORC_MANAGER is None:
+        return json.dumps({"error": "Compute manager (Torc) is not initialized"})
+    state = APP_STATE or SimpleNamespace(
+        extension_registry=registry,
+        duckdb_engine=duckdb_engine,
+    )
+    try:
+        return json.dumps(
+            TORC_MANAGER.sync_run_artifacts(args["run_id"], state),
+            default=str,
+        )
+    except Exception as e:
+        return json.dumps({"error": str(e)})
+
+
+def _exec_list_workflow_templates(args: dict, registry: ExtensionRegistry) -> str:
+    from dataclasses import asdict
+    from gridsight.extensions import Capability
+
+    ext_filter = (args.get("extension") or "").strip()
+    templates = []
+    for ext_name, ext in registry.items():
+        if ext_filter and ext_name != ext_filter:
+            continue
+        manifest = registry.get_manifest(ext_name)
+        if not manifest or Capability.WORKFLOWS not in manifest.capabilities:
+            continue
+        for tmpl in ext.list_workflow_templates():
+            templates.append({
+                "extension": ext_name,
+                "extension_display_name": manifest.display_name,
+                **asdict(tmpl),
+            })
+    return json.dumps({"templates": templates}, default=str)
+
+
+def _exec_submit_workflow(
+    args: dict,
+    duckdb_engine: DuckDBEngine,
+    registry: ExtensionRegistry,
+    *,
+    chat_context: ChatContext | None = None,
+) -> str:
+    from types import SimpleNamespace
+
+    if TORC_MANAGER is None:
+        return json.dumps({"error": "Compute manager (Torc) is not initialized"})
+    if chat_context is not None and chat_context.max_workflow_runs is not None:
+        if chat_context.workflow_runs_submitted >= chat_context.max_workflow_runs:
+            return json.dumps({
+                "error": (
+                    f"Compute guardrail reached: max {chat_context.max_workflow_runs} "
+                    "workflow submission(s) per turn. Inspect existing runs or ask "
+                    "the user before launching additional workflows."
+                ),
+            })
+    state = APP_STATE or SimpleNamespace(
+        extension_registry=registry,
+        duckdb_engine=duckdb_engine,
+    )
+    try:
+        run = TORC_MANAGER.submit_extension_workflow(
+            app_state=state,
+            ext_name=args["extension"],
+            template_name=args["template"],
+            params=args.get("params") or {},
+            target_name=args.get("target") or "local",
+        )
+        if chat_context is not None:
+            chat_context.workflow_runs_submitted += 1
+        return json.dumps(run, default=str)
+    except Exception as e:
+        return json.dumps({"error": str(e)})
+
+
+def _exec_list_workflow_runs(args: dict) -> str:
+    if TORC_MANAGER is None:
+        return json.dumps({"error": "Compute manager (Torc) is not initialized"})
+    limit = int(args.get("limit") or 20)
+    return json.dumps({"runs": TORC_MANAGER.list_runs(limit=limit)}, default=str)
+
+
+def _exec_get_workflow_run(args: dict) -> str:
+    if TORC_MANAGER is None:
+        return json.dumps({"error": "Compute manager (Torc) is not initialized"})
+    try:
+        return json.dumps(TORC_MANAGER.get_run(args["run_id"]), default=str)
+    except Exception as e:
+        return json.dumps({"error": str(e)})
+
+
+def _exec_wait_for_workflow_run(args: dict) -> str:
+    if TORC_MANAGER is None:
+        return json.dumps({"error": "Compute manager (Torc) is not initialized"})
+    try:
+        timeout = float(args.get("timeout_seconds") or 300.0)
+        return json.dumps(
+            TORC_MANAGER.wait_for_run(args["run_id"], timeout_seconds=timeout),
+            default=str,
+        )
+    except Exception as e:
+        return json.dumps({"error": str(e)})
+
+
+def _exec_retry_workflow_run(
+    args: dict,
+    duckdb_engine: DuckDBEngine,
+    registry: ExtensionRegistry,
+) -> str:
+    from types import SimpleNamespace
+
+    if TORC_MANAGER is None:
+        return json.dumps({"error": "Compute manager (Torc) is not initialized"})
+    state = APP_STATE or SimpleNamespace(
+        extension_registry=registry,
+        duckdb_engine=duckdb_engine,
+    )
+    try:
+        return json.dumps(TORC_MANAGER.retry_failed(args["run_id"], state), default=str)
+    except Exception as e:
+        return json.dumps({"error": str(e)})
+
+
+def _exec_cancel_workflow_run(args: dict) -> str:
+    if TORC_MANAGER is None:
+        return json.dumps({"error": "Compute manager (Torc) is not initialized"})
+    try:
+        return json.dumps(TORC_MANAGER.cancel_run(args["run_id"]), default=str)
+    except Exception as e:
+        return json.dumps({"error": str(e)})
+
+
+def _exec_list_extension_tools(args: dict, registry: ExtensionRegistry) -> str:
+    from dataclasses import asdict
+    from gridsight.extensions import Capability
+
+    ext_filter = (args.get("extension") or "").strip()
+    tools = []
+    for ext_name, ext in registry.items():
+        if ext_filter and ext_name != ext_filter:
+            continue
+        manifest = registry.get_manifest(ext_name)
+        if not manifest or Capability.TOOLS not in manifest.capabilities:
+            continue
+        for spec in ext.list_tools():
+            tools.append({
+                "extension": ext_name,
+                "extension_display_name": manifest.display_name,
+                **asdict(spec),
+            })
+    return json.dumps({"tools": tools}, default=str)
+
+
+def _exec_call_extension_tool(args: dict, registry: ExtensionRegistry) -> str:
+    from gridsight.extensions import Capability
+
+    ext_name = args["extension"]
+    tool_name = args["tool"]
+    ext = registry.get(ext_name)
+    if ext is None:
+        return json.dumps({"error": f"Extension '{ext_name}' not found"})
+    manifest = registry.get_manifest(ext_name)
+    if not manifest or Capability.TOOLS not in manifest.capabilities:
+        return json.dumps({"error": f"Extension '{ext_name}' does not declare Capability.TOOLS"})
+    try:
+        result = ext.call_tool(tool_name, args.get("arguments") or {})
+        return json.dumps({"extension": ext_name, "tool": tool_name, "result": result}, default=str)
+    except Exception as e:
+        return json.dumps({"error": str(e)})
+
+
+def _exec_refresh_extension(
+    args: dict,
+    duckdb_engine: DuckDBEngine,
+    registry: ExtensionRegistry,
+) -> str:
+    """Reload one (or all) extensions' backing data and hot-reload UIs."""
+    from types import SimpleNamespace
+    from routes.extensions import refresh_extension_runtime
+
+    name = (args.get("extension") or "").strip()
+    state = SimpleNamespace(
+        extension_registry=registry,
+        duckdb_engine=duckdb_engine,
+    )
+    if name:
+        try:
+            summary = refresh_extension_runtime(state, name)
+        except KeyError:
+            return json.dumps({"error": f"Extension '{name}' not found"})
+        except Exception as e:
+            return json.dumps({"error": f"Refresh failed for '{name}': {e}"})
+        _inject_bus("mcp", {"type": "extensions-changed", "extension": name, "reason": "refresh"})
+        return json.dumps(summary, default=str)
+
+    refreshed = []
+    errors = {}
+    for ext_name, _ext in registry.items():
+        try:
+            refreshed.append(refresh_extension_runtime(state, ext_name))
+        except Exception as e:
+            errors[ext_name] = str(e)
+    _inject_bus("mcp", {"type": "extensions-changed", "extension": "*", "reason": "refresh"})
+    return json.dumps({"refreshed": refreshed, "errors": errors}, default=str)
 
 
 def _exec_set_extension_state(args: dict, registry: ExtensionRegistry, db: Any | None) -> str:

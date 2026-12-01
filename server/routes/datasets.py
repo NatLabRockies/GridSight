@@ -589,6 +589,7 @@ async def getDatasetPartitions(dataset_id: int, request: Request, session: Sessi
                         "end": meta.end,
                         "total_rows": meta.total_rows,
                         "resolution_seconds": meta.resolution_seconds,
+                        "timezone": getattr(meta, "timezone", None),
                     })
                     session.commit()
                     return make_response(result)

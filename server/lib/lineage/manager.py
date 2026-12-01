@@ -46,6 +46,7 @@ class TransformKind(str, Enum):
     SQL_AI = "sql_ai"
     INPUT_CONTROL = "input_control"
     DATA_CONTROL = "data_control"
+    WORKFLOW = "workflow"
 
 
 class ReviewStatus(str, Enum):
@@ -262,6 +263,120 @@ class LineageManager:
             session.commit()
             self._detach(session, node)
             logger.info("Recorded DATA_SOURCE: %s", table_name)
+            return node
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+
+    def record_workflow_run(
+        self,
+        *,
+        run_info: dict[str, Any],
+        jobs: list[dict] | None = None,
+        ro_crate: dict[str, Any] | None = None,
+        creator_type: str = CreatorType.SYSTEM.value,
+    ) -> LineageNode:
+        """Record a completed Torc compute workflow run as a LineageNode.
+
+        Captures workflow parameters, Torc workflow ID, target compute profile,
+        output bundle directory, job summaries, and optional RO-Crate provenance
+        so GridSight scenarios and Stories stay traceable back to their compute runs.
+        """
+        from models.orm import Project, Scenario
+
+        session = self._get_session()
+        try:
+            ext_name = run_info.get("extension")
+            proj_name = run_info.get("target_project")
+            scen_name = run_info.get("target_scenario")
+            project_id = None
+            scenario_id = None
+
+            if proj_name:
+                proj = (
+                    session.query(Project)
+                    .filter(Project.name == proj_name)
+                    .first()
+                )
+                if proj:
+                    project_id = proj.id
+                    if scen_name:
+                        scen = (
+                            session.query(Scenario)
+                            .filter(
+                                Scenario.project_id == proj.id,
+                                Scenario.name == scen_name,
+                            )
+                            .first()
+                        )
+                        if scen:
+                            scenario_id = scen.id
+
+            content = {
+                "run_id": run_info.get("run_id"),
+                "torc_workflow_id": run_info.get("torc_workflow_id"),
+                "torc_url": run_info.get("torc_url"),
+                "target": run_info.get("target"),
+                "slurm_account": run_info.get("slurm_account"),
+                "template": run_info.get("template"),
+                "workflow_name": run_info.get("workflow_name"),
+                "params": run_info.get("params") or {},
+                "spec_path": run_info.get("spec_path"),
+                "output_dir": run_info.get("output_dir"),
+                "target_project": proj_name,
+                "target_scenario": scen_name,
+                "status": run_info.get("status"),
+                "started_at": run_info.get("started_at"),
+                "finished_at": run_info.get("finished_at"),
+                "jobs": [
+                    {
+                        "id": j.get("id"),
+                        "name": j.get("name"),
+                        "status": j.get("status"),
+                    }
+                    for j in (jobs or [])
+                ],
+                "ro_crate": ro_crate,
+            }
+            wf_id = run_info.get("torc_workflow_id")
+            wf_label = run_info.get("workflow_name") or run_info.get("template") or "workflow"
+            label = f"Torc #{wf_id}: {wf_label}" if wf_id else f"Torc: {wf_label}"
+
+            node = self._create_node(
+                session,
+                node_type=LineageNodeType.TRANSFORM.value,
+                transform_kind=TransformKind.WORKFLOW.value,
+                content=content,
+                creator_type=creator_type,
+                extension_name=ext_name,
+                project_id=project_id,
+                scenario_id=scenario_id,
+                label=label,
+            )
+
+            # Link extension DATA_SOURCE nodes as derived from this compute run
+            if ext_name:
+                ds_nodes = (
+                    session.query(LineageNode)
+                    .filter(
+                        LineageNode.node_type == LineageNodeType.DATA_SOURCE.value,
+                        LineageNode.extension_name == ext_name,
+                    )
+                    .all()
+                )
+                for ds_node in ds_nodes:
+                    self._add_edges(
+                        session,
+                        child_node_id=ds_node.id,
+                        parent_node_ids=[node.id],
+                        edge_type="produced_by",
+                    )
+
+            session.commit()
+            self._detach(session, node)
+            logger.info("Recorded WORKFLOW lineage node #%s (%s)", node.id, label)
             return node
         except Exception:
             session.rollback()

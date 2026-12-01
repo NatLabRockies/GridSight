@@ -222,7 +222,7 @@ export function App() {
 
   const handleDrawerToggle = () => {
     if (ui.state.sidebarMode === 'full') {
-      layout.setListItemOpen({ layers: false, data: false, inputControls: false, animation: false, display: false, extensions: false, agentIntegration: false, developer: false });
+      layout.setListItemOpen({ layers: false, data: false, inputControls: false, animation: false, display: false, extensions: false, compute: false, agentIntegration: false, developer: false });
       ui.collapseDrawer();
     } else {
       ui.setSidebarMode('full');
@@ -1212,7 +1212,7 @@ export function App() {
     const resolved = keyMap[key] ?? key;
     // Toggle: if already open, close all trays.
     if (layout.state.listItemOpen[resolved]) {
-      layout.setListItemOpen({ layers: false, data: false, inputControls: false, animation: false, display: false, extensions: false, agentIntegration: false, developer: false });
+      layout.setListItemOpen({ layers: false, data: false, inputControls: false, animation: false, display: false, extensions: false, compute: false, agentIntegration: false, developer: false });
       return;
     }
     // Always anchor trays near the top of the drawer (first list item
@@ -1226,7 +1226,7 @@ export function App() {
     } else {
       layout.setTrayTop(64);
     }
-    const next = { layers: false, data: false, inputControls: false, animation: false, display: false, extensions: false, agentIntegration: false, developer: false };
+    const next = { layers: false, data: false, inputControls: false, animation: false, display: false, extensions: false, compute: false, agentIntegration: false, developer: false };
     next[resolved] = true;
     layout.setListItemOpen(next);
   }
@@ -1384,7 +1384,7 @@ export function App() {
   // the preference is stored server-side but inert until the app reloads
   // both, so an agent enabling an extension without this would change a row
   // in the database and nothing on screen.
-  const refreshExtensionsAndLayers = useCallback(async () => {
+  const refreshExtensionsAndLayers = useCallback(async ({ forceReloadData = false } = {}) => {
     try {
       const updatedExts = await fetchExtensions();
       setExtensions(updatedExts);
@@ -1401,7 +1401,10 @@ export function App() {
       const openExt = expandedExtRef.current;
       if (openExt && !stillUsable.has(openExt)) ui.setExpandedExt(null);
       const allLayers = await fetchAllLayers();
-      await bootstrapLayers(filterLayersByExtensions(allLayers, updatedExts), { replace: true });
+      await bootstrapLayers(
+        filterLayersByExtensions(allLayers, updatedExts),
+        { replace: true, forceReloadData },
+      );
     } catch (e) {
       console.warn('[App] refreshExtensionsAndLayers:', e);
     }
@@ -1422,7 +1425,9 @@ export function App() {
           setHiddenBasemapCategories(next);
           saveHiddenCategories(next);
         } else if (payload.type === 'extensions-changed') {
-          await refreshExtensionsAndLayers();
+          await refreshExtensionsAndLayers({
+            forceReloadData: payload.reason === 'refresh',
+          });
         } else if (payload.type === 'reload-layers') {
           // A layer was created server-side (e.g. via MCP create_point_layer).
           // Re-fetch and merge so it appears live without a scenario reload.
@@ -1856,7 +1861,7 @@ export function App() {
             onColorPaletteClick={() => {
               ui.setColorPanelOpen(!ui.state.colorPanelOpen);
               // Close tray panels when opening color palette
-              layout.setListItemOpen({ layers: false, data: false, inputControls: false, animation: false, display: false, extensions: false, agentIntegration: false, developer: false });
+              layout.setListItemOpen({ layers: false, data: false, inputControls: false, animation: false, display: false, extensions: false, compute: false, agentIntegration: false, developer: false });
             }}
             openKey={Object.entries(layout.state.listItemOpen).find(([, v]) => v)?.[0] ?? null}
             onSettingsSectionClick={handleListItemClick}
@@ -1959,6 +1964,9 @@ export function App() {
                   onLayerActions={handleLayerActions}
                   inputControlRefreshKey={versions.state.inputControlRefreshKey}
                   onExtensionPrefChanged={refreshExtensionsAndLayers}
+                  onSelectScenario={(project, scenario) => {
+                    updateScenarioState((prev) => ({ ...prev, project, scenario }));
+                  }}
                   onAskAI={(prompt) => {
                     layout.setChatPendingMessage(prompt);
                     ui.setChatOpen(true);

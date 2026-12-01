@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum
+from typing import Any
 
 
 class Capability(str, Enum):
@@ -20,6 +21,8 @@ class Capability(str, Enum):
     INPUT_CONTROLS = "input_controls"
     FILE_UPLOAD = "file_upload"
     GRAPH_PROVIDER = "graph_provider"
+    WORKFLOWS = "workflows"
+    TOOLS = "tools"
 
 
 @dataclass
@@ -99,6 +102,7 @@ class DatasetTimeInfo:
     end: str = ""                                   # last timestamp (ISO 8601)
     total_rows: int = 0                             # sum of all row_counts
     resolution_seconds: int | None = None           # uniform step size if known (e.g. 3600 for hourly)
+    timezone: str | None = None                     # IANA zone or "UTC" (None = wall-clock local)
 
 
 @dataclass
@@ -361,3 +365,76 @@ class PreviewResult:
     success: bool
     data: dict = field(default_factory=dict)
     error: str = ""
+
+
+# -- Compute workflows (Torc) & extension-defined agent tools ----------------
+
+
+@dataclass
+class ComputeTarget:
+    """Execution target passed to ``build_workflow()``.
+
+    Abstracts local laptop execution (``kind="local"``) and remote/HPC Torc
+    servers (e.g. GILA HPC with Slurm) behind one descriptor so extensions can
+    emit the right paths, environments, and resource requirements.
+    """
+
+    name: str                              # e.g. "local", "gila"
+    kind: str = "local"                    # "local" | "remote_torc" | "slurm"
+    torc_url: str = ""                     # e.g. "http://127.0.0.1:8080/torc-service/v1"
+    work_dir: str = ""                     # scratch/run directory on target
+    hpc_profile: str | None = None         # optional Torc HPC profile name
+    options: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class WorkflowParameter:
+    """Single user/agent-configurable parameter for a ``WorkflowTemplate``."""
+
+    name: str
+    label: str
+    type: str = "string"                   # "string" | "integer" | "number" | "boolean" | "select" | "path"
+    default: Any = None
+    description: str = ""
+    required: bool = False
+    options: list[str] = field(default_factory=list)
+
+
+@dataclass
+class WorkflowTemplate:
+    """Declarative compute workflow offered by an extension.
+
+    GridSight renders a parameter form in the Runs panel and exposes the
+    template to MCP and the built-in AI harness automatically.
+    """
+
+    name: str                              # unique within extension
+    display_name: str
+    description: str = ""
+    parameters: list[WorkflowParameter] = field(default_factory=list)
+    supported_targets: list[str] = field(default_factory=lambda: ["local"])
+    tags: list[str] = field(default_factory=list)
+
+
+@dataclass
+class WorkflowBuildResult:
+    """Torc workflow specification built by an extension for one run."""
+
+    workflow_name: str
+    torc_spec: dict[str, Any]              # Torc YAML/JSON workflow spec dict
+    output_dir: str = ""                   # expected output/bundle path
+    target_project: str | None = None      # GridSight project to refresh/focus
+    target_scenario: str | None = None     # GridSight scenario to refresh/focus
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class ExtensionToolSpec:
+    """Domain tool declared by an extension for MCP and the built-in AI harness."""
+
+    name: str                              # short machine name within extension
+    description: str
+    parameters: dict[str, Any] = field(
+        default_factory=lambda: {"type": "object", "properties": {}}
+    )
+    read_only: bool = True

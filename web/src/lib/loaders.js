@@ -1497,3 +1497,147 @@ export async function joinRemoteCrossEnv(bus, { host, token, otp }) {
   setLastRemoteHost(host);
   return info;
 }
+
+// ── Plugins, Compute (Torc) & Workflows ──────────────────────────────────────
+
+export async function fetchAvailablePlugins(kind = '') {
+  const qs = kind ? `?kind=${encodeURIComponent(kind)}` : '';
+  const data = await apiFetch(`/api/plugins${qs}`, {
+    name: 'fetchAvailablePlugins',
+    cache: 'no-store',
+  });
+  return data?.plugins ?? [];
+}
+
+export async function installPlugin({ plugin, version = 'latest', background = true }) {
+  return apiFetch('/api/plugins/install', {
+    method: 'POST',
+    name: 'installPlugin',
+    body: { plugin, version, background },
+  });
+}
+
+export async function fetchTorcStatus() {
+  return apiFetch('/api/compute/torc/status', {
+    name: 'fetchTorcStatus',
+    cache: 'no-store',
+  });
+}
+
+export async function installTorc({ version = 'latest', background = true } = {}) {
+  return installPlugin({ plugin: 'torc', version, background });
+}
+
+export async function startLocalTorc() {
+  return apiFetch('/api/compute/torc/start', {
+    method: 'POST',
+    name: 'startLocalTorc',
+  });
+}
+
+export async function startLocalTorcDash() {
+  return apiFetch('/api/compute/torc/dash/start', {
+    method: 'POST',
+    name: 'startLocalTorcDash',
+  });
+}
+
+export async function stopLocalTorc() {
+  return apiFetch('/api/compute/torc/stop', {
+    method: 'POST',
+    name: 'stopLocalTorc',
+  });
+}
+
+export async function upsertComputeTarget(target) {
+  return apiFetch('/api/compute/targets', {
+    method: 'POST',
+    name: 'upsertComputeTarget',
+    body: target,
+  });
+}
+
+export async function deleteComputeTarget(name) {
+  return apiFetch(`/api/compute/targets/${encodeURIComponent(name)}`, {
+    method: 'DELETE',
+    name: 'deleteComputeTarget',
+  });
+}
+
+export async function setProjectHpcAccount(target, project, slurmAccount) {
+  if (!slurmAccount || !String(slurmAccount).trim()) {
+    return apiFetch(
+      `/api/compute/targets/${encodeURIComponent(target)}/project-accounts/${encodeURIComponent(project)}`,
+      { method: 'DELETE', name: 'deleteProjectHpcAccount' },
+    );
+  }
+  return apiFetch(
+    `/api/compute/targets/${encodeURIComponent(target)}/project-accounts/${encodeURIComponent(project)}`,
+    {
+      method: 'PUT',
+      name: 'setProjectHpcAccount',
+      body: { slurm_account: String(slurmAccount).trim() },
+    },
+  );
+}
+
+export async function testComputeTarget(name) {
+  return apiFetch(`/api/compute/targets/${encodeURIComponent(name)}/test`, {
+    method: 'POST',
+    name: 'testComputeTarget',
+  });
+}
+
+export async function syncWorkflowArtifacts(runId) {
+  return apiFetch(`/api/workflows/runs/${encodeURIComponent(runId)}/sync`, {
+    method: 'POST',
+    name: 'syncWorkflowArtifacts',
+  });
+}
+
+export async function fetchWorkflowTemplates(extension = '') {
+  const qs = extension ? `?extension=${encodeURIComponent(extension)}` : '';
+  const data = await apiFetch(`/api/workflows/templates${qs}`, {
+    name: 'fetchWorkflowTemplates',
+    cache: 'no-store',
+  });
+  return data?.templates ?? [];
+}
+
+export async function submitWorkflow({ extension, template, params = {}, target = 'local' }) {
+  return apiFetch('/api/workflows/submit', {
+    method: 'POST',
+    name: 'submitWorkflow',
+    body: { extension, template, params, target },
+  });
+}
+
+export async function fetchWorkflowRuns(limit = 30) {
+  const data = await apiFetch(`/api/workflows/runs?limit=${encodeURIComponent(limit)}`, {
+    name: 'fetchWorkflowRuns',
+    cache: 'no-store',
+  });
+  return data?.runs ?? [];
+}
+
+export async function fetchWorkflowRun(runId) {
+  return apiFetch(`/api/workflows/runs/${encodeURIComponent(runId)}`, {
+    name: 'fetchWorkflowRun',
+    cache: 'no-store',
+  });
+}
+
+export async function cancelWorkflowRun(runId) {
+  return apiFetch(`/api/workflows/runs/${encodeURIComponent(runId)}/cancel`, {
+    method: 'POST',
+    name: 'cancelWorkflowRun',
+  });
+}
+
+export async function retryWorkflowRun(runId) {
+  return apiFetch(`/api/workflows/runs/${encodeURIComponent(runId)}/retry`, {
+    method: 'POST',
+    name: 'retryWorkflowRun',
+  });
+}
+

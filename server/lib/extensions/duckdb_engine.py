@@ -4,8 +4,13 @@ DuckDB engine — wraps an in-memory DuckDB connection for analytical queries.
 
 from __future__ import annotations
 
+import base64
+import datetime as _dt
+import decimal as _decimal
 import logging
+import math
 import threading
+import uuid as _uuid
 from typing import TYPE_CHECKING, Any
 
 import duckdb
@@ -14,6 +19,28 @@ if TYPE_CHECKING:
     from gridsight.extensions import DuckDBTableInfo, GridSightExtensionBase
 
 logger = logging.getLogger(__name__)
+
+
+def _json_safe(value: Any) -> Any:
+    """Convert DuckDB Python values (datetime, date, Decimal, NaN, etc.) to JSON-safe types."""
+    if value is None or isinstance(value, (bool, int, str)):
+        return value
+    if isinstance(value, float):
+        return None if (math.isnan(value) or math.isinf(value)) else value
+    if isinstance(value, (_dt.datetime, _dt.date, _dt.time)):
+        return value.isoformat()
+    if isinstance(value, _decimal.Decimal):
+        f = float(value)
+        return None if (math.isnan(f) or math.isinf(f)) else f
+    if isinstance(value, _uuid.UUID):
+        return str(value)
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return base64.b64encode(bytes(value)).decode("ascii")
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(v) for v in value]
+    if isinstance(value, dict):
+        return {str(k): _json_safe(v) for k, v in value.items()}
+    return str(value)
 
 
 class DuckDBEngine:
@@ -27,6 +54,9 @@ class DuckDBEngine:
 
     def __init__(self, lock: threading.RLock | None = None) -> None:
         self.conn = duckdb.connect(":memory:")
+        # Normalize SQL session timezone to UTC so TIMESTAMPTZ columns,
+        # hour(), and ::DATE bucketing are consistent across machines.
+        self.conn.execute("SET TimeZone = 'UTC'")
         # RLock, shared with extensions via ExtensionContext.duckdb_lock so
         # the engine and every extension use the SAME lock on the SAME
         # connection. Reentrant so an extension method that already holds
@@ -191,11 +221,23 @@ class DuckDBEngine:
             return rel.fetch_arrow_table()
 
     def query_json(self, sql: str, params: list | None = None) -> list[dict]:
-        """Execute SQL and return results as a list of dicts."""
+        """Execute SQL and return JSON-serializable rows as a list of dicts.
+
+        Uses Arrow conversion rather than DuckDB's ``fetchall()`` so
+        ``TIMESTAMPTZ`` columns convert via stdlib ``datetime``/``zoneinfo``
+        without requiring ``pytz``.
+        """
         with self.lock:
             rel = self.conn.execute(sql, params or [])
-            columns = [desc[0] for desc in rel.description]
-            return [dict(zip(columns, row)) for row in rel.fetchall()]
+            table = (
+                rel.to_arrow_table()
+                if hasattr(rel, "to_arrow_table")
+                else rel.fetch_arrow_table()
+            )
+            return [
+                {col: _json_safe(val) for col, val in row.items()}
+                for row in table.to_pylist()
+            ]
 
     def get_table_catalog(self) -> list[DuckDBTableInfo]:
         return list(self._table_catalog)

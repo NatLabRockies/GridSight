@@ -40,6 +40,9 @@ class ChatBody(BaseModel):
     provider: str | None = None
     model: str | None = None
     think: bool | None = None
+    autonomous: bool = False
+    max_rounds: int | None = None
+    max_workflow_runs: int | None = None
 
 
 class AIChartBody(BaseModel):
@@ -437,6 +440,9 @@ async def chatStream(body: ChatBody, request: Request, _=Depends(require_api_key
             think=body.think,
             reasoning_effort=body.reasoning_effort,
             extra_instructions=body.extra_instructions,
+            autonomous=body.autonomous,
+            max_rounds=body.max_rounds,
+            max_workflow_runs=body.max_workflow_runs,
         ),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
