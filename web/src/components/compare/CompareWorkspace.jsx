@@ -10,22 +10,35 @@ import {
   Tooltip,
   Typography,
 } from "@mui/material";
+import { useTheme } from "@mui/material/styles";
 import DragIndicatorIcon from "@mui/icons-material/DragIndicator";
+import LinkIcon from "@mui/icons-material/Link";
+import LinkOffIcon from "@mui/icons-material/LinkOff";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import StarIcon from "@mui/icons-material/Star";
 import SyncIcon from "@mui/icons-material/Sync";
+import TuneIcon from "@mui/icons-material/Tune";
 import { apiFetch } from "../../lib/apiFetch.js";
 import { basemapById, DEFAULT_BASEMAP_ID } from "../../lib/basemaps.js";
 import bus, { openSyncedTab } from "../../lib/stateBus.js";
 import {
+  buildInsetExtentGeoJson,
   computeGeoBounds,
   DELTA_FLAVORS,
   encodeCompareSlotParam,
-  gridDimensionsForCount,
+  normalizeTileConfig,
   serializeCompareConfig,
 } from "../../lib/compareStyling.js";
+import {
+  buildTileTreePreset,
+  reconcileTileTree,
+  splitLeaf,
+} from "../../lib/compareTiling.js";
+import ChartFrame from "../charts/ChartFrame.jsx";
 import CompareTopBar from "./CompareTopBar.jsx";
 import CompareMapPane from "./CompareMapPane.jsx";
+import CompareResizableGrid from "./CompareResizableGrid.jsx";
+import CompareTileConfigPopover from "./CompareTileConfigPopover.jsx";
 import CompareScorecardDrawer from "./CompareScorecardDrawer.jsx";
 import CompareEntityChart from "./CompareEntityChart.jsx";
 
@@ -80,7 +93,19 @@ function makeDefaultSlots(scenarios) {
   return [];
 }
 
+function panelSurfaceSx(theme) {
+  const panel = theme.custom?.panel || {};
+  return {
+    bgcolor: panel.bgcolor || "background.paper",
+    color: panel.color || "text.primary",
+    border: panel.border || "1px solid",
+    borderColor: panel.border ? undefined : "divider",
+    backdropFilter: panel.backdropFilter || "blur(10px)",
+  };
+}
+
 function CompareLegendCard({ summary, deltaFlavor }) {
+  const theme = useTheme();
   const flavorMeta = DELTA_FLAVORS.find((f) => f.id === deltaFlavor);
   return (
     <Paper
@@ -92,24 +117,22 @@ function CompareLegendCard({ summary, deltaFlavor }) {
         zIndex: 20,
         px: 1.25,
         py: 0.9,
-        maxWidth: 290,
-        bgcolor: "rgba(15, 23, 42, 0.88)",
-        color: "#f8fafc",
-        border: "1px solid rgba(148,163,184,0.28)",
+        maxWidth: 295,
         borderRadius: 1,
         pointerEvents: "none",
+        ...panelSurfaceSx(theme),
       }}
     >
       <Typography variant="caption" sx={{ fontWeight: 700, display: "block" }}>
         {flavorMeta?.label || deltaFlavor}
       </Typography>
       {deltaFlavor === "alpha_emphasis" ? (
-        <Typography variant="caption" sx={{ color: "#cbd5e1", display: "block", fontSize: "0.68rem" }}>
+        <Typography variant="caption" sx={{ color: "text.secondary", display: "block", fontSize: "0.68rem" }}>
           Native tech/voltage hue · Bright = large |Δ| · Red ring (+), Blue ring (−)
         </Typography>
       ) : (
         <Box sx={{ display: "flex", alignItems: "center", gap: 0.75, mt: 0.4 }}>
-          <Typography variant="caption" sx={{ fontSize: "0.66rem", color: "#60a5fa" }}>
+          <Typography variant="caption" sx={{ fontSize: "0.66rem", color: "info.main" }}>
             Decrease (−)
           </Typography>
           <Box
@@ -120,7 +143,7 @@ function CompareLegendCard({ summary, deltaFlavor }) {
               background: "linear-gradient(90deg, #1976eb 0%, #828a96 50%, #ef3a2a 100%)",
             }}
           />
-          <Typography variant="caption" sx={{ fontSize: "0.66rem", color: "#f87171" }}>
+          <Typography variant="caption" sx={{ fontSize: "0.66rem", color: "error.main" }}>
             Increase (+)
           </Typography>
         </Box>
@@ -139,7 +162,7 @@ function CompareLegendCard({ summary, deltaFlavor }) {
           </Typography>
         </Box>
         {summary && (
-          <Typography variant="caption" sx={{ fontSize: "0.66rem", color: "#94a3b8" }}>
+          <Typography variant="caption" sx={{ fontSize: "0.66rem", color: "text.secondary" }}>
             Common: {summary.count_common ?? 0} · P95 |Δ|: {Number(summary.p95_abs_delta ?? 0).toFixed(1)}{" "}
             {summary.unit || ""}
           </Typography>
@@ -156,9 +179,16 @@ export default function CompareWorkspace({
   popoutSpec = null,
   onConfigChange,
   onExit,
+  onOpenEntityChart,
+  externalStepRequest = null, // { index: number, seq: number } from docked/tray chart click
+  onStepReport,               // (stepIndex: number) => void so docked/tray charts show playhead
+  clockState = null,
+  updateClockState = null,
 }) {
+  const theme = useTheme();
   const isPopout = Boolean(popoutSpec?.slot);
   const mapStyle = useMemo(() => basemapById(baseLayer).style, [baseLayer]);
+  const surfaceSx = useMemo(() => panelSurfaceSx(theme), [theme]);
 
   const [catalogScenarios, setCatalogScenarios] = useState([]);
   const [catalogError, setCatalogError] = useState(null);
@@ -219,27 +249,43 @@ export default function CompareWorkspace({
     () => (isPopout ? popoutSpec.txMetric : initialConfig?.txMetric) || "loading_pct",
   );
   const [paneModes, setPaneModes] = useState(() => initialConfig?.paneModes || {});
+  const [gridPreset, setGridPreset] = useState(() => initialConfig?.gridPreset || "even");
+  const [tileTree, setTileTree] = useState(() => initialConfig?.tileTree || null);
+  const [tiles, setTiles] = useState(() =>
+    Array.isArray(initialConfig?.tiles) && initialConfig.tiles.length > 0
+      ? initialConfig.tiles.map((t, i) => normalizeTileConfig(t, t?.slot_id, i))
+      : [],
+  );
+  const [tileConfigAnchor, setTileConfigAnchor] = useState(null); // { tileId, el }
+  const [tileBounds, setTileBounds] = useState({}); // { tileId -> { w, s, e, n } }
   const [popoutRenderMode, setPopoutRenderMode] = useState(() => popoutSpec?.mode || "delta");
-  const [swipeRightMode, setSwipeRightMode] = useState(() => initialConfig?.swipeRightMode || "raw_b"); // "raw_b" | "delta"
+  const [swipeRightMode, setSwipeRightMode] = useState(() => initialConfig?.swipeRightMode || "raw_b");
   const [dividerPct, setDividerPct] = useState(() => initialConfig?.dividerPct ?? 50);
 
   const [scorecardOpen, setScorecardOpen] = useState(() => Boolean(initialConfig?.scorecardOpen));
   const [selectedEntity, setSelectedEntity] = useState(() => initialConfig?.selectedEntity || null);
-  const [deltaResults, setDeltaResults] = useState({}); // pairKey -> { genFc, txFc, loading, error }
+  const [popoutEntityAnchor, setPopoutEntityAnchor] = useState("floating");
+  const [deltaResults, setDeltaResults] = useState({});
   const [fitBoundsCmd, setFitBoundsCmd] = useState(null);
   const didAutoFitRef = useRef(false);
+  const lastTotalStepsRef = useRef(0);
+  const lastAlignedLabelRef = useRef(null);
+
+  // Track slots popped out into separate browser windows: Map<slotId, { tabId, poppedAt }>
+  const [poppedOutSlots, setPoppedOutSlots] = useState(() => new Map());
 
   // Shared synchronized camera across all panes + StateBus
   const [camera, setCamera] = useState(() => ({
-    longitude: initialViewState?.longitude ?? -119.5,
-    latitude: initialViewState?.latitude ?? 37.2,
-    zoom: initialViewState?.zoom ?? 5.4,
-    bearing: initialViewState?.bearing ?? 0,
-    pitch: initialViewState?.pitch ?? 0,
+    longitude: popoutSpec?.camera?.longitude ?? initialViewState?.longitude ?? -119.5,
+    latitude: popoutSpec?.camera?.latitude ?? initialViewState?.latitude ?? 37.2,
+    zoom: popoutSpec?.camera?.zoom ?? initialViewState?.zoom ?? 5.4,
+    bearing: popoutSpec?.camera?.bearing ?? initialViewState?.bearing ?? 0,
+    pitch: popoutSpec?.camera?.pitch ?? initialViewState?.pitch ?? 0,
   }));
   const remoteCamGuardRef = useRef(false);
   const remoteStepGuardRef = useRef(false);
   const swipeBoxRef = useRef(null);
+  const initialEntityDispatchedRef = useRef(false);
 
   // Load bulk catalog scenarios on mount
   useEffect(() => {
@@ -251,7 +297,7 @@ export default function CompareWorkspace({
         const list = res?.scenarios || [];
         setCatalogScenarios(list);
         setSlots((prev) => {
-          if (prev.length >= 2) return prev;
+          if (prev.length >= 1) return prev;
           const defaults = makeDefaultSlots(list);
           if (defaults.length >= 2) {
             setBaselineSlotId(defaults[0].slot_id);
@@ -317,6 +363,83 @@ export default function CompareWorkspace({
     return slots.find((s) => s.slot_id !== baselineSlot?.slot_id) || baselineSlot;
   }, [slots, targetSlotId, baselineSlot]);
 
+  // Open entity chart inside GridSight's shared ChartFrame (tray / side dock / float / pop-out window)
+  const handleEntityClick = useCallback(
+    (entity) => {
+      if (!entity?.entity_id) return;
+      setSelectedEntity(entity);
+      if (!isPopout && onOpenEntityChart) {
+        onOpenEntityChart({
+          entity,
+          slots,
+          baselineSlotId: baselineSlot?.slot_id || slots[0]?.slot_id || null,
+          alignment,
+        });
+      }
+    },
+    [isPopout, onOpenEntityChart, slots, baselineSlot?.slot_id, alignment],
+  );
+
+  // If a Story chapter specifies `selectedEntity`, open it automatically via ChartFrame
+  useEffect(() => {
+    if (isPopout || !onOpenEntityChart || initialEntityDispatchedRef.current) return;
+    if (initialConfig?.selectedEntity?.entity_id && slots.length > 0) {
+      initialEntityDispatchedRef.current = true;
+      onOpenEntityChart({
+        entity: initialConfig.selectedEntity,
+        slots,
+        baselineSlotId: baselineSlot?.slot_id || slots[0]?.slot_id || null,
+        alignment,
+      });
+    }
+  }, [isPopout, onOpenEntityChart, initialConfig, slots, baselineSlot?.slot_id, alignment]);
+
+  // Track popped-out map tabs via StateBus discovery so externalized panes leave the grid
+  // immediately and automatically return when their popped-out window is closed.
+  useEffect(() => {
+    if (isPopout) return;
+    const syncFromDiscovery = () => {
+      const sid = bus.getSessionId();
+      const now = Date.now();
+      const liveBySlot = new Map();
+      if (sid) {
+        for (const t of bus.discovery.getTabs()) {
+          if (t.sessionId !== sid || !t.url) continue;
+          try {
+            const u = new URL(t.url);
+            const slotId = u.searchParams.get("compareSlotId");
+            if (slotId) liveBySlot.set(slotId, t.tabId);
+          } catch {
+            /* ignore malformed url */
+          }
+        }
+      }
+      setPoppedOutSlots((prev) => {
+        const next = new Map();
+        for (const [slotId, tabId] of liveBySlot.entries()) {
+          next.set(slotId, { tabId, poppedAt: prev.get(slotId)?.poppedAt || now });
+        }
+        // Keep freshly popped-out slots during a 7s grace window while the new tab boots
+        for (const [slotId, info] of prev.entries()) {
+          if (!next.has(slotId) && !info.tabId && now - info.poppedAt < 7000) {
+            next.set(slotId, info);
+          }
+        }
+        if (next.size === prev.size && [...next.keys()].every((k) => prev.get(k)?.tabId === next.get(k)?.tabId)) {
+          return prev;
+        }
+        return next;
+      });
+    };
+    syncFromDiscovery();
+    const unsubDisc = bus.discovery.onChange(syncFromDiscovery);
+    const unsubSync = bus.onSyncChange(syncFromDiscovery);
+    return () => {
+      unsubDisc();
+      unsubSync();
+    };
+  }, [isPopout]);
+
   // Report serialized config upward for Story chapter persistence
   useEffect(() => {
     if (isPopout || !onConfigChange) return;
@@ -335,6 +458,9 @@ export default function CompareWorkspace({
         baselineSlotId: baselineSlot?.slot_id || null,
         targetSlotId: targetSlot?.slot_id || null,
         paneModes,
+        gridPreset,
+        tileTree,
+        tiles: tiles.length > 0 ? tiles : null,
         dividerPct,
         swipeRightMode,
         scorecardOpen,
@@ -358,6 +484,9 @@ export default function CompareWorkspace({
     baselineSlot?.slot_id,
     targetSlot?.slot_id,
     paneModes,
+    gridPreset,
+    tileTree,
+    tiles,
     dividerPct,
     swipeRightMode,
     scorecardOpen,
@@ -365,23 +494,223 @@ export default function CompareWorkspace({
     slots,
   ]);
 
-  // Determine which (baseline, target) pairs need spatial delta data fetched
+  // Effective tiles: either explicit user/LLM-configured `tiles` or default 1-per-slot tiles
+  const effectiveTiles = useMemo(() => {
+    if (tiles.length > 0) return tiles;
+    return slots.map((s, idx) =>
+      normalizeTileConfig(
+        {
+          tile_id: s.slot_id,
+          slot_id: s.slot_id,
+          renderMode:
+            paneModes[s.slot_id] === "raw_b"
+              ? "raw"
+              : paneModes[s.slot_id] === "delta"
+                ? "delta"
+                : "auto",
+          cameraLink: "linked",
+        },
+        s.slot_id,
+        idx,
+      ),
+    );
+  }, [tiles, slots, paneModes]);
+
+  // Visible tiles in N-way grid exclude tiles currently popped out to external browser windows
+  const visibleGridTiles = useMemo(() => {
+    const remaining = effectiveTiles.filter((t) => !poppedOutSlots.has(t.tile_id));
+    return remaining.length > 0 ? remaining : effectiveTiles;
+  }, [effectiveTiles, poppedOutSlots]);
+
+  const visibleGridIdsKey = visibleGridTiles.map((t) => t.tile_id).join("|");
+  const effectiveTileTree = useMemo(
+    () =>
+      reconcileTileTree(
+        tileTree,
+        visibleGridTiles.map((t) => t.tile_id),
+        gridPreset,
+      ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [tileTree, visibleGridIdsKey, gridPreset],
+  );
+
+  const handleTileTreeChange = useCallback(
+    (updater) => {
+      const visibleIds = visibleGridTiles.map((t) => t.tile_id);
+      setTileTree((prev) => {
+        const base = reconcileTileTree(prev, visibleIds, gridPreset);
+        return typeof updater === "function" ? updater(base) : updater;
+      });
+    },
+    [visibleGridTiles, gridPreset],
+  );
+
+  const handleGridPresetChange = useCallback(
+    (nextPreset) => {
+      setGridPreset(nextPreset);
+      setTileTree(
+        buildTileTreePreset(
+          visibleGridTiles.map((t) => t.tile_id),
+          nextPreset,
+        ),
+      );
+    },
+    [visibleGridTiles],
+  );
+
+  const ensureExplicitTiles = useCallback(
+    (updater) => {
+      setTiles((prev) => {
+        const base = prev.length > 0 ? prev : effectiveTiles;
+        return updater(base);
+      });
+    },
+    [effectiveTiles],
+  );
+
+  const handleUpdateTile = useCallback(
+    (tileId, patch) => {
+      ensureExplicitTiles((prev) =>
+        prev.map((t) => (t.tile_id === tileId ? { ...t, ...patch } : t)),
+      );
+    },
+    [ensureExplicitTiles],
+  );
+
+  const handleAddTile = useCallback(() => {
+    const refSlot = targetSlot || baselineSlot || slots[0];
+    if (!refSlot) return;
+    const newId = `tile-${Date.now().toString(36)}`;
+    const newTile = normalizeTileConfig({
+      tile_id: newId,
+      title: `Inset ${effectiveTiles.length + 1}`,
+      slot_id: refSlot.slot_id,
+      renderMode: "raw",
+      cameraLink: "independent",
+      camera: {
+        ...camera,
+        zoom: Math.min(12, (camera.zoom || 5.4) + 2.2),
+      },
+    });
+    ensureExplicitTiles((prev) => [...prev, newTile]);
+  }, [targetSlot, baselineSlot, slots, effectiveTiles.length, camera, ensureExplicitTiles]);
+
+  const handleSplitTile = useCallback(
+    (targetTileId, direction = "row") => {
+      const src = effectiveTiles.find((t) => t.tile_id === targetTileId) || effectiveTiles[0];
+      if (!src) return;
+      const newId = `tile-${Date.now().toString(36)}`;
+      const srcCam = src.camera || camera;
+      const newTile = normalizeTileConfig({
+        ...src,
+        tile_id: newId,
+        title: src.title ? `${src.title} (Zoom)` : `Inset ${effectiveTiles.length + 1}`,
+        cameraLink: "independent",
+        camera: {
+          ...srcCam,
+          zoom: Math.min(13, (srcCam.zoom || 5.4) + 2.0),
+        },
+      });
+      ensureExplicitTiles((prev) => [...prev, newTile]);
+      handleTileTreeChange((tree) => splitLeaf(tree, targetTileId, newId, direction));
+    },
+    [effectiveTiles, camera, ensureExplicitTiles, handleTileTreeChange],
+  );
+
+  const handleRemoveTile = useCallback(
+    (tileId) => {
+      ensureExplicitTiles((prev) => (prev.length <= 1 ? prev : prev.filter((t) => t.tile_id !== tileId)));
+    },
+    [ensureExplicitTiles],
+  );
+
+  const handleBoundsChange = useCallback((tileId, bounds) => {
+    setTileBounds((prev) => {
+      const old = prev[tileId];
+      if (
+        old &&
+        Math.abs(old.w - bounds.w) < 1e-4 &&
+        Math.abs(old.s - bounds.s) < 1e-4 &&
+        Math.abs(old.e - bounds.e) < 1e-4 &&
+        Math.abs(old.n - bounds.n) < 1e-4
+      ) {
+        return prev;
+      }
+      return { ...prev, [tileId]: bounds };
+    });
+  }, []);
+
+  const pairKeyFor = (slotId, gMetric, tMetric, wantGen, wantTx) =>
+    `${slotId}::${gMetric}::${tMetric}::${wantGen ? 1 : 0}${wantTx ? 1 : 0}`;
+
+  // Determine deduplicated (baseline, target, metrics) queries needed across active panes
   const activePairs = useMemo(() => {
     if (!baselineSlot?.project || !baselineSlot?.scenario) return [];
     if (isPopout) {
       const t = popoutSpec.slot;
-      return t ? [{ key: t.slot_id, baseline: baselineSlot, target: t }] : [];
+      if (!t) return [];
+      return [
+        {
+          key: pairKeyFor(t.slot_id, genMetric, txMetric, showGenerators, showTransmission),
+          baseline: baselineSlot,
+          target: t,
+          genMetric,
+          txMetric,
+          showGenerators,
+          showTransmission,
+        },
+      ];
     }
     if (layoutMode === "grid") {
-      const targets = slots.filter((s) => s.slot_id !== baselineSlot.slot_id && s.project && s.scenario);
-      if (targets.length === 0) {
-        return [{ key: baselineSlot.slot_id, baseline: baselineSlot, target: baselineSlot }];
+      const seen = new Set();
+      const out = [];
+      for (const tile of visibleGridTiles) {
+        const s = slots.find((sl) => sl.slot_id === tile.slot_id) || baselineSlot;
+        if (!s?.project || !s?.scenario) continue;
+        const gM = tile.genMetric || genMetric;
+        const tM = tile.txMetric || txMetric;
+        const wG = tile.showGenerators === null ? showGenerators : tile.showGenerators;
+        const wT = tile.showTransmission === null ? showTransmission : tile.showTransmission;
+        const key = pairKeyFor(s.slot_id, gM, tM, wG, wT);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push({
+          key,
+          baseline: baselineSlot,
+          target: s,
+          genMetric: gM,
+          txMetric: tM,
+          showGenerators: wG,
+          showTransmission: wT,
+        });
       }
-      return targets.map((t) => ({ key: t.slot_id, baseline: baselineSlot, target: t }));
+      return out;
     }
     if (!targetSlot?.project || !targetSlot?.scenario) return [];
-    return [{ key: targetSlot.slot_id, baseline: baselineSlot, target: targetSlot }];
-  }, [isPopout, popoutSpec, layoutMode, slots, baselineSlot, targetSlot]);
+    return [
+      {
+        key: pairKeyFor(targetSlot.slot_id, genMetric, txMetric, showGenerators, showTransmission),
+        baseline: baselineSlot,
+        target: targetSlot,
+        genMetric,
+        txMetric,
+        showGenerators,
+        showTransmission,
+      },
+    ];
+  }, [
+    isPopout,
+    popoutSpec,
+    layoutMode,
+    visibleGridTiles,
+    slots,
+    baselineSlot,
+    targetSlot,
+    genMetric,
+    txMetric,
+    showGenerators,
+    showTransmission,
+  ]);
 
   const effectiveAgg = alignment === "summary" ? aggMode : "timestamp";
   const fetchSignature = JSON.stringify({
@@ -406,7 +735,7 @@ export default function CompareWorkspace({
       }));
 
       const reqs = [];
-      if (showGenerators) {
+      if (pair.showGenerators) {
         reqs.push(
           apiFetch("/api/compare/delta", {
             method: "POST",
@@ -416,7 +745,7 @@ export default function CompareWorkspace({
               baseline: pair.baseline,
               target: pair.target,
               layer_kind: "generators",
-              metric: genMetric,
+              metric: pair.genMetric,
               alignment,
               agg_mode: effectiveAgg,
               step_index: alignment === "summary" ? 0 : stepIndex,
@@ -424,7 +753,7 @@ export default function CompareWorkspace({
           }).then((fc) => ({ kind: "gen", fc })),
         );
       }
-      if (showTransmission) {
+      if (pair.showTransmission) {
         reqs.push(
           apiFetch("/api/compare/delta", {
             method: "POST",
@@ -434,7 +763,7 @@ export default function CompareWorkspace({
               baseline: pair.baseline,
               target: pair.target,
               layer_kind: "transmission",
-              metric: txMetric,
+              metric: pair.txMetric,
               alignment,
               agg_mode: effectiveAgg,
               step_index: alignment === "summary" ? 0 : stepIndex,
@@ -453,7 +782,6 @@ export default function CompareWorkspace({
             [pair.key]: { genFc, txFc, loading: false, error: null },
           }));
 
-          // Auto-fit once on initial data load
           if (!didAutoFitRef.current) {
             const b = computeGeoBounds(genFc, txFc);
             if (b) {
@@ -475,19 +803,53 @@ export default function CompareWorkspace({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fetchSignature]);
 
-  // Derive step count & aligned label from primary delta summary
+  // Derive step count & aligned label from primary delta summary (sticky across in-flight scrubs)
   const primaryPairKey = activePairs[0]?.key;
   const primaryResult = primaryPairKey ? deltaResults[primaryPairKey] : null;
   const primarySummary = primaryResult?.genFc?.summary || primaryResult?.txFc?.summary || null;
-  const totalSteps = primarySummary?.total_steps || 0;
-  const alignedLabel = primarySummary?.aligned_label || null;
+  if (primarySummary?.total_steps > 0) {
+    lastTotalStepsRef.current = primarySummary.total_steps;
+  }
+  if (primarySummary?.aligned_label) {
+    lastAlignedLabelRef.current = primarySummary.aligned_label;
+  }
+  const totalSteps =
+    alignment === "summary"
+      ? 0
+      : primarySummary?.total_steps || lastTotalStepsRef.current || 168;
+  const alignedLabel = primarySummary?.aligned_label || lastAlignedLabelRef.current || null;
+
+  // Report current step upward so docked/tray CompareEntityChart shows live playhead
+  useEffect(() => {
+    onStepReport?.(alignment === "summary" ? null : stepIndex);
+  }, [alignment, stepIndex, onStepReport]);
+
+  // Respond to clicks on a docked/tray CompareEntityChart to scrub timeline immediately
+  useEffect(() => {
+    if (!externalStepRequest || !Number.isFinite(externalStepRequest.index)) return;
+    if (alignment === "summary") setAlignment("sun_sat_window");
+    setPlaying(false);
+    setStepIndex(externalStepRequest.index);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [externalStepRequest?.seq]);
+
+  // Follow main App clockState.index if user scrubs the Animation/Timeline panel
+  const prevAppClockIdxRef = useRef(clockState?.index);
+  useEffect(() => {
+    if (isPopout || !clockState || !Number.isFinite(clockState.index)) return;
+    if (prevAppClockIdxRef.current === clockState.index) return;
+    prevAppClockIdxRef.current = clockState.index;
+    if (alignment !== "summary") {
+      setStepIndex(clockState.index);
+    }
+  }, [isPopout, clockState?.index, alignment]);
 
   // Relative-hour playback ticker
   useEffect(() => {
     if (!playing || alignment === "summary" || totalSteps <= 1) return;
     const timer = setInterval(() => {
       setStepIndex((prev) => (prev + 1) % totalSteps);
-    }, 850);
+    }, 900);
     return () => clearInterval(timer);
   }, [playing, alignment, totalSteps]);
 
@@ -510,22 +872,30 @@ export default function CompareWorkspace({
     });
   }, []);
 
-  // Cross-tab StateBus sync for relative clock step
+  // Cross-tab StateBus sync for relative clock step (supports both compareStepIndex and useClockEngine startIndex)
   useEffect(() => {
     return bus.subscribe("clock", (payload) => {
-      const idx = payload?.compareStepIndex ?? payload?.index;
+      const idx = payload?.compareStepIndex ?? payload?.startIndex ?? payload?.index;
       if (!Number.isFinite(idx)) return;
       remoteStepGuardRef.current = true;
+      if (alignment === "summary" && payload?.compareStepIndex != null) {
+        setAlignment("sun_sat_window");
+      }
       setStepIndex(idx);
       setTimeout(() => {
         remoteStepGuardRef.current = false;
       }, 60);
     });
-  }, []);
+  }, [alignment]);
 
   useEffect(() => {
     if (remoteStepGuardRef.current || alignment === "summary") return;
-    bus.publish("clock", { compareStepIndex: stepIndex, index: stepIndex });
+    bus.publish("clock", { compareStepIndex: stepIndex, startIndex: stepIndex, index: stepIndex });
+    if (updateClockState && clockState && clockState.index !== stepIndex) {
+      prevAppClockIdxRef.current = stepIndex;
+      updateClockState((prev) => (prev.index === stepIndex ? prev : { ...prev, index: stepIndex }));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stepIndex, alignment]);
 
   const handleCameraChange = useCallback((nextView) => {
@@ -612,31 +982,67 @@ export default function CompareWorkspace({
     window.addEventListener("pointerup", onUp);
   };
 
-  // Pop-Out single pane to a separate monitor tab
-  const handlePopOutPane = (slot, mode) => {
+  // Pop-Out single tile to a separate monitor tab and immediately move it out of the local grid
+  const handlePopOutPane = (tile, slot, mode) => {
+    const effGenM = tile.genMetric || genMetric;
+    const effTxM = tile.txMetric || txMetric;
+    const effShowG = tile.showGenerators === null ? showGenerators : tile.showGenerators;
+    const effShowT = tile.showTransmission === null ? showTransmission : tile.showTransmission;
+    const effFlavor = tile.deltaFlavor || deltaFlavor;
     const encoded = encodeCompareSlotParam({
+      tileId: tile.tile_id,
+      title: tile.title || slot.label,
       slot,
       baseline: baselineSlot,
       mode,
       alignment,
       aggMode,
       stepIndex,
-      deltaFlavor,
+      deltaFlavor: effFlavor,
       alphaFloor,
-      genMetric,
-      txMetric,
-      showGenerators,
-      showTransmission,
+      genMetric: effGenM,
+      txMetric: effTxM,
+      showGenerators: effShowG,
+      showTransmission: effShowT,
+      baseLayer: tile.baseLayer || baseLayer,
+      camera: tile.cameraLink === "independent" && tile.camera ? tile.camera : camera,
+    });
+    setPoppedOutSlots((prev) => {
+      const next = new Map(prev);
+      next.set(tile.tile_id, { tabId: null, poppedAt: Date.now() });
+      return next;
     });
     openSyncedTab({
-      sync: { viewport: true, clock: true, scenario: false, layers: false },
-      extraParams: { compareSlot: encoded },
+      sync: {
+        viewport: tile.cameraLink !== "independent",
+        clock: true,
+        scenario: false,
+        layers: false,
+      },
+      extraParams: { compareSlot: encoded, compareSlotId: tile.tile_id },
     });
   };
 
+  const handleRecallPopout = useCallback((slotId) => {
+    setPoppedOutSlots((prev) => {
+      const info = prev.get(slotId);
+      if (info?.tabId) {
+        try {
+          bus.discovery.flashTab(info.tabId);
+        } catch {
+          /* ignore */
+        }
+      }
+      const next = new Map(prev);
+      next.delete(slotId);
+      return next;
+    });
+  }, []);
+
   // Dedicated Pop-Out Synced Pane View (?compareSlot=...)
   if (isPopout) {
-    const pairRes = deltaResults[popoutSpec.slot.slot_id] || {};
+    const pairRes = primaryResult || {};
+    const popStyle = popoutSpec.baseLayer ? basemapById(popoutSpec.baseLayer).style : mapStyle;
     return (
       <Box sx={{ position: "fixed", inset: 0, display: "flex", flexDirection: "column", bgcolor: "background.default" }}>
         <Paper
@@ -656,7 +1062,7 @@ export default function CompareWorkspace({
           <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
             <SyncIcon fontSize="small" color="primary" />
             <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>
-              {popoutSpec.slot.label || popoutSpec.slot.scenario}
+              {popoutSpec.title || popoutSpec.slot.label || popoutSpec.slot.scenario}
             </Typography>
             <Chip size="small" label={popoutSpec.slot.window_preset || "full"} variant="outlined" />
             {alignedLabel && <Chip size="small" label={alignedLabel} color="info" variant="outlined" />}
@@ -675,7 +1081,7 @@ export default function CompareWorkspace({
         <Box sx={{ flex: 1, position: "relative" }}>
           <CompareMapPane
             paneId="popout"
-            mapStyle={mapStyle}
+            mapStyle={popStyle}
             camera={camera}
             onCameraChange={handleCameraChange}
             onCameraEnd={handleCameraEnd}
@@ -696,26 +1102,61 @@ export default function CompareWorkspace({
               deltaFlavor={deltaFlavor}
             />
           )}
-          <CompareEntityChart
-            entity={selectedEntity}
-            slots={slots}
-            baselineSlotId={baselineSlot?.slot_id}
-            alignment={alignment}
-            onClose={() => setSelectedEntity(null)}
-          />
+          {selectedEntity && (
+            <ChartFrame
+              frameKey={`popout-compare-${selectedEntity.entity_id}`}
+              title={selectedEntity.properties?.name || selectedEntity.entity_id}
+              anchorMode={popoutEntityAnchor}
+              onAnchorModeChange={setPopoutEntityAnchor}
+              onClose={() => setSelectedEntity(null)}
+              onTransfer={(targetTabId, mode) => {
+                bus.publish(
+                  "charts",
+                  {
+                    type: "chart:open-frame",
+                    kind: "compare-entity",
+                    anchorMode: "tray",
+                    compare: {
+                      entity: selectedEntity,
+                      slots,
+                      baselineSlotId: baselineSlot?.slot_id || null,
+                      alignment,
+                    },
+                  },
+                  "transfer",
+                  { targetTabId },
+                );
+                if (mode === "move") setSelectedEntity(null);
+              }}
+              initialFloatPosition={{ x: 40, y: 80 }}
+              initialFloatSize={{ w: 680, h: 360 }}
+            >
+              <CompareEntityChart
+                entity={selectedEntity}
+                slots={slots}
+                baselineSlotId={baselineSlot?.slot_id}
+                alignment={alignment}
+                stepIndex={alignment === "summary" ? null : stepIndex}
+                onScrubStep={(idx) => {
+                  if (alignment === "summary") setAlignment("sun_sat_window");
+                  setStepIndex(idx);
+                }}
+              />
+            </ChartFrame>
+          )}
         </Box>
       </Box>
     );
   }
-
-  const gridDims = gridDimensionsForCount(slots.length);
 
   return (
     <Box
       sx={{
         position: "fixed",
         inset: 0,
-        zIndex: 1300,
+        // Sit below ChartTray (1300) and ChartFrame/ChartDock (1400) so StoryPlaybackPanel
+        // and docked/tray/floating CompareEntityChart frames render cleanly on top.
+        zIndex: 1250,
         display: "flex",
         flexDirection: "column",
         bgcolor: "background.default",
@@ -735,6 +1176,10 @@ export default function CompareWorkspace({
         onRemoveSlot={handleRemoveSlot}
         layoutMode={layoutMode}
         onLayoutModeChange={setLayoutMode}
+        gridPreset={gridPreset}
+        onGridPresetChange={handleGridPresetChange}
+        onAddTile={handleAddTile}
+        tileCount={effectiveTiles.length}
         alignment={alignment}
         onAlignmentChange={(next) => {
           setAlignment(next);
@@ -764,6 +1209,8 @@ export default function CompareWorkspace({
         scorecardOpen={scorecardOpen}
         onToggleScorecard={() => setScorecardOpen((v) => !v)}
         onFitBounds={handleFitBounds}
+        poppedOutSlots={poppedOutSlots}
+        onRecallPopout={handleRecallPopout}
       />
 
       {catalogError && (
@@ -791,7 +1238,7 @@ export default function CompareWorkspace({
               showTransmission={showTransmission}
               loading={primaryResult?.loading}
               fitBoundsCmd={fitBoundsCmd}
-              onEntityClick={setSelectedEntity}
+              onEntityClick={handleEntityClick}
               headerSlot={
                 baselineSlot && targetSlot ? (
                   <Paper
@@ -799,18 +1246,17 @@ export default function CompareWorkspace({
                     sx={{
                       px: 1.25,
                       py: 0.5,
-                      bgcolor: "rgba(15, 23, 42, 0.85)",
-                      color: "#f8fafc",
                       display: "flex",
                       alignItems: "center",
                       gap: 1,
+                      ...surfaceSx,
                     }}
                   >
                     <Typography variant="caption" sx={{ fontWeight: 700 }}>
                       Δ = {targetSlot.label} − {baselineSlot.label}
                     </Typography>
                     {primarySummary?.ts_a && primarySummary?.ts_b && (
-                      <Typography variant="caption" sx={{ color: "#94a3b8", fontSize: "0.68rem" }}>
+                      <Typography variant="caption" sx={{ color: "text.secondary", fontSize: "0.68rem" }}>
                         A: {String(primarySummary.ts_a).slice(0, 16)} · B: {String(primarySummary.ts_b).slice(0, 16)}
                       </Typography>
                     )}
@@ -825,7 +1271,6 @@ export default function CompareWorkspace({
         {/* MODE 2: Curtain Swipe (A | B) */}
         {layoutMode === "swipe" && (
           <Box ref={swipeBoxRef} sx={{ width: "100%", height: "100%", position: "relative" }}>
-            {/* Left Layer: Baseline A (Raw A) */}
             <Box
               sx={{
                 position: "absolute",
@@ -848,11 +1293,10 @@ export default function CompareWorkspace({
                 showTransmission={showTransmission}
                 loading={primaryResult?.loading}
                 fitBoundsCmd={fitBoundsCmd}
-                onEntityClick={setSelectedEntity}
+                onEntityClick={handleEntityClick}
               />
             </Box>
 
-            {/* Right Layer: Target B (Raw B or Δ) */}
             <Box
               sx={{
                 position: "absolute",
@@ -873,11 +1317,10 @@ export default function CompareWorkspace({
                 alphaFloor={alphaFloor}
                 showGenerators={showGenerators}
                 showTransmission={showTransmission}
-                onEntityClick={setSelectedEntity}
+                onEntityClick={handleEntityClick}
               />
             </Box>
 
-            {/* Corner A / B Labels */}
             <Paper
               elevation={4}
               sx={{
@@ -887,8 +1330,7 @@ export default function CompareWorkspace({
                 zIndex: 18,
                 px: 1.25,
                 py: 0.45,
-                bgcolor: "rgba(15, 23, 42, 0.88)",
-                color: "#f8fafc",
+                ...surfaceSx,
               }}
             >
               <Typography variant="caption" sx={{ fontWeight: 700 }}>
@@ -905,11 +1347,10 @@ export default function CompareWorkspace({
                 zIndex: 18,
                 px: 1,
                 py: 0.35,
-                bgcolor: "rgba(15, 23, 42, 0.88)",
-                color: "#f8fafc",
                 display: "flex",
                 alignItems: "center",
                 gap: 0.75,
+                ...surfaceSx,
               }}
             >
               <Typography variant="caption" sx={{ fontWeight: 700 }}>
@@ -925,9 +1366,7 @@ export default function CompareWorkspace({
                     py: 0.1,
                     px: 0.7,
                     fontSize: "0.66rem",
-                    color: "#cbd5e1",
-                    borderColor: "rgba(148,163,184,0.35)",
-                    "&.Mui-selected": { bgcolor: "primary.main", color: "#fff" },
+                    "&.Mui-selected": { bgcolor: "primary.main", color: "primary.contrastText" },
                   },
                 }}
               >
@@ -936,7 +1375,6 @@ export default function CompareWorkspace({
               </ToggleButtonGroup>
             </Paper>
 
-            {/* Draggable Curtain Divider */}
             <Box
               onPointerDown={startSwipeDrag}
               sx={{
@@ -960,8 +1398,8 @@ export default function CompareWorkspace({
                   top: 0,
                   bottom: 0,
                   width: 2,
-                  bgcolor: "#f8fafc",
-                  boxShadow: "0 0 8px rgba(0,0,0,0.65)",
+                  bgcolor: "text.primary",
+                  boxShadow: "0 0 8px rgba(0,0,0,0.45)",
                 }}
               />
               <Box
@@ -969,13 +1407,11 @@ export default function CompareWorkspace({
                   width: 26,
                   height: 44,
                   borderRadius: 1.5,
-                  bgcolor: "rgba(15, 23, 42, 0.92)",
-                  border: "1.5px solid #f8fafc",
-                  color: "#f8fafc",
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "center",
                   boxShadow: 4,
+                  ...surfaceSx,
                 }}
               >
                 <DragIndicatorIcon sx={{ fontSize: 16 }} />
@@ -984,112 +1420,215 @@ export default function CompareWorkspace({
           </Box>
         )}
 
-        {/* MODE 3: N-Way Synchronized Multi-Pane Grid */}
+        {/* MODE 3: N-Way Synchronized Native-Tiling Multi-Pane Grid */}
         {layoutMode === "grid" && (
-          <Box
-            sx={{
-              width: "100%",
-              height: "100%",
-              display: "grid",
-              gridTemplateColumns: `repeat(${gridDims.cols}, 1fr)`,
-              gridTemplateRows: `repeat(${gridDims.rows}, 1fr)`,
-              gap: "2px",
-              bgcolor: "divider",
-            }}
-          >
-            {slots.map((slot) => {
+          <CompareResizableGrid
+            tree={effectiveTileTree}
+            onTreeChange={handleTileTreeChange}
+            renderPane={(tileId, { dragHandleProps, isResizing }) => {
+              const tile = visibleGridTiles.find((t) => t.tile_id === tileId);
+              if (!tile) return null;
+              const slot = slots.find((s) => s.slot_id === tile.slot_id) || baselineSlot;
+              if (!slot) return null;
               const isBase = slot.slot_id === baselineSlot?.slot_id;
-              const pairRes = isBase
-                ? primaryResult || deltaResults[slot.slot_id] || {}
-                : deltaResults[slot.slot_id] || {};
-              const mode = isBase ? "raw_a" : paneModes[slot.slot_id] || "delta";
+              const effGenM = tile.genMetric || genMetric;
+              const effTxM = tile.txMetric || txMetric;
+              const effShowG = tile.showGenerators === null ? showGenerators : tile.showGenerators;
+              const effShowT = tile.showTransmission === null ? showTransmission : tile.showTransmission;
+              const effFlavor = tile.deltaFlavor || deltaFlavor;
+              const effStyle = tile.baseLayer ? basemapById(tile.baseLayer).style : mapStyle;
+
+              const pKey = pairKeyFor(slot.slot_id, effGenM, effTxM, effShowG, effShowT);
+              const pairRes = deltaResults[pKey] || primaryResult || {};
+
+              const resolvedMode =
+                tile.renderMode === "raw"
+                  ? isBase
+                    ? "raw_a"
+                    : "raw_b"
+                  : tile.renderMode === "delta"
+                    ? "delta"
+                    : isBase
+                      ? "raw_a"
+                      : "delta";
+
+              const isIndependent = tile.cameraLink === "independent";
+              const tileCam = isIndependent && tile.camera ? tile.camera : camera;
+              const tileZoom = Number(tileCam?.zoom || 5);
+
+              // Show live inset extent rectangles on overview tiles for any independent tile zoomed deeper
+              const deeperInsets = visibleGridTiles
+                .filter((other) => {
+                  if (other.tile_id === tile.tile_id || other.cameraLink !== "independent") return false;
+                  const oZoom = Number(other.camera?.zoom || 0);
+                  return oZoom > tileZoom + 0.7 && tileBounds[other.tile_id];
+                })
+                .map((other) => ({
+                  tile_id: other.tile_id,
+                  title: other.title || other.tile_id,
+                  bounds: tileBounds[other.tile_id],
+                }));
+              const insetExtentsFc =
+                deeperInsets.length > 0 ? buildInsetExtentGeoJson(deeperInsets) : null;
+
+              const displayTitle = tile.title || slot.label || slot.scenario;
 
               return (
-                <Box key={slot.slot_id} sx={{ position: "relative", minWidth: 0, minHeight: 0 }}>
-                  <CompareMapPane
-                    paneId={slot.slot_id}
-                    mapStyle={mapStyle}
-                    camera={camera}
-                    onCameraChange={handleCameraChange}
-                    onCameraEnd={handleCameraEnd}
-                    genFc={pairRes.genFc}
-                    txFc={pairRes.txFc}
-                    renderMode={mode}
-                    deltaFlavor={deltaFlavor}
-                    alphaFloor={alphaFloor}
-                    showGenerators={showGenerators}
-                    showTransmission={showTransmission}
-                    loading={pairRes.loading}
-                    fitBoundsCmd={isBase ? fitBoundsCmd : null}
-                    onEntityClick={setSelectedEntity}
-                    headerSlot={
-                      <Paper
-                        elevation={3}
-                        sx={{
-                          px: 1,
-                          py: 0.35,
-                          bgcolor: "rgba(15, 23, 42, 0.88)",
-                          color: "#f8fafc",
-                          display: "flex",
-                          alignItems: "center",
-                          gap: 0.75,
-                        }}
-                      >
-                        {isBase && <StarIcon sx={{ fontSize: 14, color: "#facc15" }} />}
-                        <Typography variant="caption" sx={{ fontWeight: 700, maxWidth: 200 }} noWrap>
-                          {slot.label}
-                        </Typography>
-                        {!isBase ? (
-                          <ToggleButtonGroup
-                            size="small"
-                            exclusive
-                            value={mode}
-                            onChange={(_, v) => {
-                              if (v) setPaneModes((prev) => ({ ...prev, [slot.slot_id]: v }));
-                            }}
-                            sx={{
-                              "& .MuiToggleButton-root": {
-                                py: 0.05,
-                                px: 0.65,
-                                fontSize: "0.64rem",
-                                color: "#cbd5e1",
-                                borderColor: "rgba(148,163,184,0.35)",
-                                "&.Mui-selected": { bgcolor: "primary.main", color: "#fff" },
-                              },
-                            }}
-                          >
-                            <ToggleButton value="raw_b">Raw</ToggleButton>
-                            <ToggleButton value="delta">Δ</ToggleButton>
-                          </ToggleButtonGroup>
-                        ) : (
-                          <Chip
-                            size="small"
-                            label="Baseline (Raw)"
-                            sx={{
-                              height: 18,
-                              fontSize: "0.62rem",
-                              bgcolor: "rgba(250, 204, 21, 0.2)",
-                              color: "#fde047",
-                            }}
-                          />
-                        )}
-                        <Tooltip title="Pop out synced tab to another monitor">
-                          <IconButton
-                            size="small"
-                            onClick={() => handlePopOutPane(slot, mode)}
-                            sx={{ p: 0.25, color: "#cbd5e1", "&:hover": { color: "#fff" } }}
-                          >
-                            <OpenInNewIcon sx={{ fontSize: 14 }} />
-                          </IconButton>
-                        </Tooltip>
-                      </Paper>
+                <CompareMapPane
+                  paneId={tile.tile_id}
+                  mapStyle={effStyle}
+                  camera={tileCam}
+                  onCameraChange={(nextView) => {
+                    if (isIndependent) {
+                      handleUpdateTile(tile.tile_id, {
+                        camera: {
+                          longitude: nextView.longitude,
+                          latitude: nextView.latitude,
+                          zoom: nextView.zoom,
+                          bearing: nextView.bearing ?? 0,
+                          pitch: nextView.pitch ?? 0,
+                        },
+                      });
+                    } else {
+                      handleCameraChange(nextView);
                     }
-                  />
-                </Box>
+                  }}
+                  onCameraEnd={(nextView) => {
+                    if (!isIndependent) handleCameraEnd(nextView);
+                  }}
+                  genFc={pairRes.genFc}
+                  txFc={pairRes.txFc}
+                  renderMode={resolvedMode}
+                  deltaFlavor={effFlavor}
+                  alphaFloor={alphaFloor}
+                  showGenerators={effShowG}
+                  showTransmission={effShowT}
+                  loading={pairRes.loading}
+                  fitBoundsCmd={!isIndependent && isBase ? fitBoundsCmd : null}
+                  onEntityClick={handleEntityClick}
+                  resizing={isResizing}
+                  insetExtentsFc={insetExtentsFc}
+                  onBoundsChange={handleBoundsChange}
+                  headerSlot={
+                    <Paper
+                      elevation={3}
+                      sx={{
+                        px: 0.75,
+                        py: 0.3,
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 0.55,
+                        ...surfaceSx,
+                      }}
+                    >
+                      <Tooltip title="Drag onto another pane to swap (center) or split (edge)">
+                        <Box
+                          {...dragHandleProps}
+                          sx={{
+                            display: "flex",
+                            alignItems: "center",
+                            cursor: "grab",
+                            color: "text.secondary",
+                            "&:active": { cursor: "grabbing" },
+                          }}
+                        >
+                          <DragIndicatorIcon sx={{ fontSize: 15 }} />
+                        </Box>
+                      </Tooltip>
+                      {isBase && !tile.title && <StarIcon sx={{ fontSize: 14, color: "warning.main" }} />}
+                      <Typography variant="caption" sx={{ fontWeight: 700, maxWidth: 185 }} noWrap>
+                        {displayTitle}
+                      </Typography>
+
+                      <Tooltip
+                        title={
+                          isIndependent
+                            ? "Independent camera (zoom/pan freely) — click to link"
+                            : "Linked camera — click to unlock for city zoom inset"
+                        }
+                      >
+                        <IconButton
+                          size="small"
+                          onClick={() =>
+                            handleUpdateTile(tile.tile_id, {
+                              cameraLink: isIndependent ? "linked" : "independent",
+                              ...(!isIndependent && !tile.camera ? { camera: { ...camera } } : {}),
+                            })
+                          }
+                          sx={{
+                            p: 0.25,
+                            color: isIndependent ? "info.main" : "text.secondary",
+                          }}
+                        >
+                          {isIndependent ? (
+                            <LinkOffIcon sx={{ fontSize: 14 }} />
+                          ) : (
+                            <LinkIcon sx={{ fontSize: 14 }} />
+                          )}
+                        </IconButton>
+                      </Tooltip>
+
+                      {!isBase && (
+                        <ToggleButtonGroup
+                          size="small"
+                          exclusive
+                          value={resolvedMode === "delta" ? "delta" : "raw"}
+                          onChange={(_, v) => {
+                            if (v) handleUpdateTile(tile.tile_id, { renderMode: v });
+                          }}
+                          sx={{
+                            "& .MuiToggleButton-root": {
+                              py: 0.05,
+                              px: 0.6,
+                              fontSize: "0.62rem",
+                              "&.Mui-selected": { bgcolor: "primary.main", color: "primary.contrastText" },
+                            },
+                          }}
+                        >
+                          <ToggleButton value="raw">Raw</ToggleButton>
+                          <ToggleButton value="delta">Δ</ToggleButton>
+                        </ToggleButtonGroup>
+                      )}
+
+                      <Tooltip title="Configure tile (scenario, zoom, basemap, layers, split)">
+                        <IconButton
+                          size="small"
+                          onClick={(e) => setTileConfigAnchor({ tileId: tile.tile_id, el: e.currentTarget })}
+                          sx={{ p: 0.25, color: "text.secondary", "&:hover": { color: "primary.main" } }}
+                        >
+                          <TuneIcon sx={{ fontSize: 14 }} />
+                        </IconButton>
+                      </Tooltip>
+
+                      <Tooltip title="Move tile to a synced browser window">
+                        <IconButton
+                          size="small"
+                          onClick={() => handlePopOutPane(tile, slot, resolvedMode)}
+                          sx={{ p: 0.25, color: "text.secondary", "&:hover": { color: "primary.main" } }}
+                        >
+                          <OpenInNewIcon sx={{ fontSize: 14 }} />
+                        </IconButton>
+                      </Tooltip>
+                    </Paper>
+                  }
+                />
               );
-            })}
-          </Box>
+            }}
+          />
         )}
+
+        {/* Per-Tile Configuration Popover */}
+        <CompareTileConfigPopover
+          anchorEl={tileConfigAnchor?.el || null}
+          onClose={() => setTileConfigAnchor(null)}
+          tile={effectiveTiles.find((t) => t.tile_id === tileConfigAnchor?.tileId) || null}
+          slots={slots}
+          sharedCamera={camera}
+          canRemove={effectiveTiles.length > 1}
+          onUpdateTile={handleUpdateTile}
+          onSplitTile={handleSplitTile}
+          onRemoveTile={handleRemoveTile}
+        />
 
         {/* Scorecard Drawer Overlay */}
         <CompareScorecardDrawer
@@ -1097,15 +1636,6 @@ export default function CompareWorkspace({
           onClose={() => setScorecardOpen(false)}
           slots={slots}
           baselineSlotId={baselineSlot?.slot_id}
-        />
-
-        {/* Clicked Asset N-Scenario Overlay Chart */}
-        <CompareEntityChart
-          entity={selectedEntity}
-          slots={slots}
-          baselineSlotId={baselineSlot?.slot_id}
-          alignment={alignment}
-          onClose={() => setSelectedEntity(null)}
         />
       </Box>
     </Box>

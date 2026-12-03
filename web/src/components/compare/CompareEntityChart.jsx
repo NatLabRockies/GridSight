@@ -5,16 +5,14 @@ import {
   Chip,
   CircularProgress,
   FormControlLabel,
-  IconButton,
-  Paper,
   Switch,
   ToggleButton,
   ToggleButtonGroup,
   Typography,
 } from "@mui/material";
 import { useTheme } from "@mui/material/styles";
-import CloseIcon from "@mui/icons-material/Close";
 import { apiFetch } from "../../lib/apiFetch.js";
+import bus from "../../lib/stateBus.js";
 
 const TRACE_COLORS = [
   "#38bdf8",
@@ -45,7 +43,7 @@ function isForecastKind(kind) {
   return k === "forecast" || k === "projection";
 }
 
-function buildPlotlySpec(payload, { showResiduals, isDark }) {
+function buildPlotlySpec(payload, { showResiduals, isDark, playheadLabel, theme }) {
   const series = payload?.series || [];
   const residuals = payload?.residuals || [];
   const alignedAxis = payload?.aligned_axis || [];
@@ -53,7 +51,7 @@ function buildPlotlySpec(payload, { showResiduals, isDark }) {
 
   const traces = [];
 
-  // Detect quantile fan groups (P10 / P50 / P90) keyed by approach or scenario prefix
+  // Detect quantile fan groups (P10 / P50 / P90) keyed by approach or project
   const quantileBuckets = new Map();
   const quantileSlotIds = new Set();
   for (const s of series) {
@@ -68,7 +66,6 @@ function buildPlotlySpec(payload, { showResiduals, isDark }) {
     if (bucket.p10 && bucket.p90) {
       quantileSlotIds.add(bucket.p10.slot_id);
       quantileSlotIds.add(bucket.p90.slot_id);
-      // Lower bound (P10) drawn first, then P90 fills down to P10
       traces.push({
         type: "scatter",
         mode: "lines",
@@ -110,7 +107,6 @@ function buildPlotlySpec(payload, { showResiduals, isDark }) {
     }
   }
 
-  // Standard N-slot overlay traces: Baseline solid, Slots 2..N dashed
   let nonBaseIdx = 0;
   series.forEach((s, idx) => {
     if (quantileSlotIds.has(s.slot_id)) return;
@@ -126,7 +122,7 @@ function buildPlotlySpec(payload, { showResiduals, isDark }) {
       y: s.values,
       line: {
         color,
-        width: s.is_baseline ? 2.5 : 1.9,
+        width: s.is_baseline ? 2.4 : 1.9,
         dash,
       },
       hovertemplate: `%{x}<br>${s.label}: %{y:.2f} MW<extra></extra>`,
@@ -135,7 +131,6 @@ function buildPlotlySpec(payload, { showResiduals, isDark }) {
     });
   });
 
-  // Optional B - A residual subplot
   if (hasResiduals) {
     residuals.forEach((res, idx) => {
       const color = TRACE_COLORS[(idx + 1) % TRACE_COLORS.length];
@@ -155,7 +150,6 @@ function buildPlotlySpec(payload, { showResiduals, isDark }) {
     });
   }
 
-  // Detect Historical -> Forecast seam across series_kind metadata
   const shapes = [];
   const annotations = [];
   const histEndIndices = [];
@@ -197,10 +191,27 @@ function buildPlotlySpec(payload, { showResiduals, isDark }) {
         text: "Historical → Forecast",
         showarrow: false,
         font: { size: 10, color: "#f59e0b" },
-        bgcolor: isDark ? "rgba(15,23,42,0.8)" : "rgba(255,255,255,0.85)",
+        bgcolor: theme?.custom?.panel?.bgcolor || (isDark ? "rgba(24,24,32,0.9)" : "rgba(255,255,255,0.9)"),
         borderpad: 3,
       });
     }
+  }
+
+  // Active timeline playhead marker
+  if (playheadLabel && axisPos.has(playheadLabel)) {
+    shapes.push({
+      type: "line",
+      xref: "x",
+      yref: "paper",
+      x0: playheadLabel,
+      x1: playheadLabel,
+      y0: 0,
+      y1: 1,
+      line: {
+        color: theme?.custom?.chart?.annotationColor || "rgba(255, 82, 82, 0.85)",
+        width: 1.75,
+      },
+    });
   }
 
   if (hasResiduals) {
@@ -212,22 +223,28 @@ function buildPlotlySpec(payload, { showResiduals, isDark }) {
       x1: 1,
       y0: 0,
       y1: 0,
-      line: { color: isDark ? "rgba(255,255,255,0.28)" : "rgba(0,0,0,0.28)", width: 1, dash: "dot" },
+      line: {
+        color: isDark ? "rgba(255,255,255,0.28)" : "rgba(0,0,0,0.28)",
+        width: 1,
+        dash: "dot",
+      },
     });
   }
 
-  const textColor = isDark ? "#e2e8f0" : "#1e293b";
-  const gridColor = isDark ? "rgba(148,163,184,0.16)" : "rgba(15,23,42,0.1)";
+  const textColor = theme?.palette?.text?.primary || (isDark ? "#e2e8f0" : "#1e293b");
+  const gridColor =
+    theme?.custom?.chart?.gridColor ||
+    (isDark ? "rgba(148,163,184,0.16)" : "rgba(15,23,42,0.1)");
 
   const layout = {
     paper_bgcolor: "transparent",
     plot_bgcolor: "transparent",
     font: { color: textColor, size: 11 },
-    margin: { l: 54, r: 16, t: 10, b: 42 },
+    margin: { l: 52, r: 14, t: 10, b: 38 },
     hovermode: "x unified",
     legend: {
       orientation: "h",
-      y: 1.16,
+      y: 1.14,
       x: 0,
       font: { size: 10 },
     },
@@ -259,16 +276,27 @@ function buildPlotlySpec(payload, { showResiduals, isDark }) {
   return { traces, layout };
 }
 
+/**
+ * Multi-scenario entity timeseries + B - A residual chart designed to live
+ * inside GridSight's shared ChartFrame (supporting Float, Pin to Tray,
+ * Side Left, Side Right, Bottom, and Send to Another Window).
+ *
+ * Clicking any point on the plot scrubs the Compare Workspace timeline (both
+ * locally via `onScrubStep` and across synced tabs via StateBus 'clock').
+ */
 export default function CompareEntityChart({
   entity,
   slots,
   baselineSlotId,
-  alignment,
-  onClose,
+  alignment = "sun_sat_window",
+  stepIndex = null,
+  onScrubStep,
 }) {
   const theme = useTheme();
   const isDark = theme.palette.mode === "dark";
   const plotRef = useRef(null);
+  const onScrubRef = useRef(onScrubStep);
+  onScrubRef.current = onScrubStep;
   const [Plotly, setPlotly] = useState(null);
 
   const defaultTable = entity?.layerKind === "transmission" ? "line_flow" : "generation";
@@ -277,6 +305,19 @@ export default function CompareEntityChart({
   const [seriesData, setSeriesData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
+  const [liveStep, setLiveStep] = useState(stepIndex);
+
+  useEffect(() => {
+    setLiveStep(stepIndex);
+  }, [stepIndex]);
+
+  // Follow timeline scrubs broadcast over StateBus (e.g. when popped out in ChartTrayApp)
+  useEffect(() => {
+    return bus.subscribe("clock", (payload) => {
+      const idx = payload?.compareStepIndex ?? payload?.startIndex ?? payload?.index;
+      if (Number.isFinite(idx)) setLiveStep(idx);
+    });
+  }, []);
 
   useEffect(() => {
     setTableName(entity?.layerKind === "transmission" ? "line_flow" : "generation");
@@ -335,11 +376,21 @@ export default function CompareEntityChart({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reqKey]);
 
+  const alignedAxis = seriesData?.aligned_axis || [];
+  const playheadLabel =
+    Number.isFinite(liveStep) && liveStep >= 0 && liveStep < alignedAxis.length
+      ? alignedAxis[liveStep]
+      : null;
+
   const spec = useMemo(
-    () => (seriesData ? buildPlotlySpec(seriesData, { showResiduals, isDark }) : null),
-    [seriesData, showResiduals, isDark],
+    () =>
+      seriesData
+        ? buildPlotlySpec(seriesData, { showResiduals, isDark, playheadLabel, theme })
+        : null,
+    [seriesData, showResiduals, isDark, playheadLabel, theme],
   );
 
+  // Render Plotly + attach click-to-scrub handler
   useEffect(() => {
     const el = plotRef.current;
     if (!Plotly || !el || !spec) return;
@@ -347,6 +398,44 @@ export default function CompareEntityChart({
       responsive: true,
       displayModeBar: false,
     });
+
+    const handleClick = (evt) => {
+      const pt = evt?.points?.[0];
+      if (!pt) return;
+      const axis = seriesData?.aligned_axis || [];
+      let idx = axis.indexOf(pt.x);
+      if (idx < 0 && Number.isInteger(pt.pointIndex)) idx = pt.pointIndex;
+      if (idx >= 0) {
+        setLiveStep(idx);
+        onScrubRef.current?.(idx);
+        bus.publish("clock", { compareStepIndex: idx, startIndex: idx, index: idx });
+      }
+    };
+    el.on?.("plotly_click", handleClick);
+
+    const ro = typeof ResizeObserver !== "undefined"
+      ? new ResizeObserver(() => {
+          try {
+            Plotly.Plots.resize(el);
+          } catch {
+            /* ignore */
+          }
+        })
+      : null;
+    ro?.observe(el);
+
+    return () => {
+      ro?.disconnect();
+      try {
+        el.removeAllListeners?.("plotly_click");
+      } catch {
+        /* ignore */
+      }
+    };
+  }, [Plotly, spec, seriesData]);
+
+  useEffect(() => {
+    const el = plotRef.current;
     return () => {
       if (el && Plotly?.purge) {
         try {
@@ -356,7 +445,7 @@ export default function CompareEntityChart({
         }
       }
     };
-  }, [Plotly, spec]);
+  }, [Plotly]);
 
   if (!entity) return null;
 
@@ -365,22 +454,13 @@ export default function CompareEntityChart({
   const unit = props.unit || "MW";
 
   return (
-    <Paper
-      elevation={8}
+    <Box
       sx={{
-        position: "absolute",
-        left: 12,
-        right: 12,
-        bottom: 12,
-        height: 310,
-        maxWidth: 960,
-        zIndex: 35,
+        width: "100%",
+        height: "100%",
         display: "flex",
         flexDirection: "column",
-        bgcolor: "background.paper",
-        border: "1px solid",
-        borderColor: "divider",
-        borderRadius: 1.5,
+        minHeight: 220,
         overflow: "hidden",
       }}
     >
@@ -390,29 +470,26 @@ export default function CompareEntityChart({
           alignItems: "center",
           justifyContent: "space-between",
           flexWrap: "wrap",
-          gap: 1,
-          px: 1.5,
-          py: 0.75,
+          gap: 0.75,
+          px: 1.25,
+          py: 0.6,
           borderBottom: "1px solid",
           borderColor: "divider",
         }}
       >
-        <Box sx={{ display: "flex", alignItems: "center", gap: 0.75, minWidth: 0, flexWrap: "wrap" }}>
-          <Typography variant="subtitle2" sx={{ fontWeight: 700 }} noWrap>
-            {props.name || entity.entity_id}
-          </Typography>
+        <Box sx={{ display: "flex", alignItems: "center", gap: 0.6, minWidth: 0, flexWrap: "wrap" }}>
           {props.display_group && (
-            <Chip size="small" label={props.display_group} variant="outlined" sx={{ height: 20, fontSize: "0.7rem" }} />
+            <Chip size="small" label={props.display_group} variant="outlined" sx={{ height: 20, fontSize: "0.68rem" }} />
           )}
           {props.voltage_class && (
-            <Chip size="small" label={props.voltage_class} variant="outlined" sx={{ height: 20, fontSize: "0.7rem" }} />
+            <Chip size="small" label={props.voltage_class} variant="outlined" sx={{ height: 20, fontSize: "0.68rem" }} />
           )}
           {lifecycle !== "common" && (
             <Chip
               size="small"
               label={lifecycle === "added" ? "Added in B" : "Retired (A only)"}
               color={lifecycle === "added" ? "success" : "error"}
-              sx={{ height: 20, fontSize: "0.7rem" }}
+              sx={{ height: 20, fontSize: "0.68rem" }}
             />
           )}
           {props.delta != null && (
@@ -433,7 +510,7 @@ export default function CompareEntityChart({
               exclusive
               value={tableName}
               onChange={(_, v) => v && setTableName(v)}
-              sx={{ "& .MuiToggleButton-root": { py: 0.2, px: 1, fontSize: "0.7rem", textTransform: "none" } }}
+              sx={{ "& .MuiToggleButton-root": { py: 0.15, px: 0.85, fontSize: "0.68rem", textTransform: "none" } }}
             >
               <ToggleButton value="generation">Generation</ToggleButton>
               <ToggleButton value="availability">Availability</ToggleButton>
@@ -450,13 +527,10 @@ export default function CompareEntityChart({
             label={<Typography variant="caption">B − A Residual</Typography>}
             sx={{ m: 0 }}
           />
-          <IconButton size="small" onClick={onClose} aria-label="Close entity chart">
-            <CloseIcon fontSize="small" />
-          </IconButton>
         </Box>
       </Box>
 
-      <Box sx={{ flex: 1, position: "relative", minHeight: 0, px: 1, pb: 0.5 }}>
+      <Box sx={{ flex: 1, position: "relative", minHeight: 0, px: 0.75, pb: 0.5, cursor: "crosshair" }}>
         {error && (
           <Alert severity="error" sx={{ m: 1 }}>
             {error}
@@ -472,7 +546,7 @@ export default function CompareEntityChart({
               justifyContent: "center",
               gap: 1,
               zIndex: 2,
-              bgcolor: "rgba(0,0,0,0.18)",
+              bgcolor: isDark ? "rgba(0,0,0,0.22)" : "rgba(255,255,255,0.5)",
             }}
           >
             <CircularProgress size={18} />
@@ -481,6 +555,6 @@ export default function CompareEntityChart({
         )}
         <Box ref={plotRef} sx={{ width: "100%", height: "100%" }} />
       </Box>
-    </Paper>
+    </Box>
   );
 }

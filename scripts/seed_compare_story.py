@@ -35,11 +35,11 @@ from pathlib import Path
 
 STORY_NAME = "Cross-Scenario Comparison Walkthrough"
 STORY_DESCRIPTION = (
-    "Interactive 8-chapter tour of GridSight's N-way Cross-Scenario Comparison "
-    "workspace across CATS-TEST (Base System, 2012 Prep, and 2019 OpFlow Solved): "
-    "Alpha-Emphasis Dimming, Diverging ramps, Curtain Swipe, Sun–Sat stress weeks, "
-    "Synchronized Multi-Pane Grid + Pop-Out, Bulk PCM KPI Scorecard, and Plotly "
-    "asset residual drilldown."
+    "Interactive 9-chapter tour of GridSight's N-way Cross-Scenario Comparison "
+    "and Multi-Tile Tiling workspace across CATS-TEST: Alpha-Emphasis Dimming, "
+    "Diverging ramps, Curtain Swipe, Sun–Sat stress weeks, Native BSP Tiling Grid "
+    "+ Pop-Out, Bulk PCM KPI Scorecard, Plotly asset residual drilldown, and "
+    "Single-Scenario Multi-Scale City Insets."
 )
 GUIDING_PROMPT = (
     "You are guiding an operator or automated verifier through GridSight's "
@@ -317,6 +317,7 @@ CHAPTERS = [
                     SLOT_SOLVED_FULL["slot_id"]: "delta",
                     SLOT_BASE_STATIC["slot_id"]: "raw_b",
                 },
+                "gridPreset": "hero_left",
                 "dividerPct": 50,
                 "swipeRightMode": "raw_b",
                 "scorecardOpen": False,
@@ -411,6 +412,100 @@ CHAPTERS = [
                     },
                 },
                 "slots": [SLOT_PREP_FULL, SLOT_SOLVED_FULL],
+            }
+        ),
+    },
+    {
+        "title": "9. Multi-Scale City Insets (Per-Tile Config)",
+        "description": "Single scenario rendered across 3 independently configured BSP tiles: California Overview + SF Bay (Satellite) + Los Angeles (Tx Loading).",
+        "narration": (
+            "Multiple tiles can inspect the SAME scenario at different zoom levels, "
+            "basemaps, and layers. Here California Overview (left) draws live blue "
+            "extent rectangles for two independent city insets on the right: SF Bay "
+            "Area (Satellite basemap + Generation) and Los Angeles Basin (Transmission "
+            "Loading only). Click the sliders icon on any tile to customize or split "
+            "it, or drive layouts directly via the configure_compare_tiles MCP tool."
+        ),
+        "prompts": [
+            "Add a fourth tile zoomed into San Diego showing generator curtailment.",
+            "Swap the Los Angeles Basin tile into the Hero Left slot.",
+        ],
+        "config": _view_blob(
+            {
+                "version": 1,
+                "layoutMode": "grid",
+                "gridPreset": "hero_left",
+                "alignment": "summary",
+                "aggMode": "mean",
+                "stepIndex": 0,
+                "deltaFlavor": "alpha_emphasis",
+                "alphaFloor": 28,
+                "genMetric": "generation",
+                "txMetric": "loading_pct",
+                "showGenerators": True,
+                "showTransmission": True,
+                "baselineSlotId": SLOT_SOLVED_FULL["slot_id"],
+                "targetSlotId": SLOT_SOLVED_FULL["slot_id"],
+                "paneModes": {},
+                "dividerPct": 50,
+                "swipeRightMode": "raw_b",
+                "scorecardOpen": False,
+                "selectedEntity": None,
+                "slots": [SLOT_SOLVED_FULL],
+                "tiles": [
+                    {
+                        "tile_id": "tile-ca-overview",
+                        "title": "California Overview (2019 OpFlow)",
+                        "slot_id": SLOT_SOLVED_FULL["slot_id"],
+                        "renderMode": "raw",
+                        "cameraLink": "independent",
+                        "camera": {
+                            "longitude": -119.5,
+                            "latitude": 37.0,
+                            "zoom": 5.3,
+                            "bearing": 0,
+                            "pitch": 0,
+                        },
+                        "baseLayer": "dark-matter",
+                        "showGenerators": True,
+                        "showTransmission": True,
+                    },
+                    {
+                        "tile_id": "tile-sf-bay",
+                        "title": "SF Bay Area (Satellite · Gen)",
+                        "slot_id": SLOT_SOLVED_FULL["slot_id"],
+                        "renderMode": "raw",
+                        "cameraLink": "independent",
+                        "camera": {
+                            "longitude": -122.15,
+                            "latitude": 37.75,
+                            "zoom": 8.6,
+                            "bearing": 0,
+                            "pitch": 0,
+                        },
+                        "baseLayer": "satellite",
+                        "showGenerators": True,
+                        "showTransmission": True,
+                    },
+                    {
+                        "tile_id": "tile-la-basin",
+                        "title": "Los Angeles Basin (Tx Loading)",
+                        "slot_id": SLOT_SOLVED_FULL["slot_id"],
+                        "renderMode": "raw",
+                        "cameraLink": "independent",
+                        "camera": {
+                            "longitude": -118.15,
+                            "latitude": 34.0,
+                            "zoom": 8.7,
+                            "bearing": 0,
+                            "pitch": 0,
+                        },
+                        "baseLayer": "dark-matter",
+                        "showGenerators": False,
+                        "showTransmission": True,
+                        "txMetric": "loading_pct",
+                    },
+                ],
             }
         ),
     },

@@ -6,12 +6,16 @@ import {
   deltaLineWidth,
   divergingRgba,
   gridDimensionsForCount,
+  buildGridPresetLayout,
+  reconcileGridLayout,
   rawFeatureColor,
   rawGeneratorRadius,
   rawLineWidth,
   computeGeoBounds,
   encodeCompareSlotParam,
   decodeCompareSlotParam,
+  normalizeTileConfig,
+  buildInsetExtentGeoJson,
   serializeCompareConfig,
 } from "../compareStyling.js";
 
@@ -93,5 +97,53 @@ describe("compareStyling 4-flavor delta engine", () => {
       { features: [{ geometry: { type: "LineString", coordinates: [[-118.2, 34.0], [-120.0, 36.0]] } }] },
     );
     expect(bounds).toEqual([[-122.4, 34.0], [-118.2, 37.8]]);
+  });
+
+  it("builds Even, Hero Left, and Hero Top 12x12 grid layouts and reconciles changes", () => {
+    const heroLeft = buildGridPresetLayout(["s1", "s2", "s3"], "hero_left");
+    expect(heroLeft).toHaveLength(3);
+    expect(heroLeft[0]).toMatchObject({ i: "s1", x: 0, y: 0, w: 8, h: 12 });
+    expect(heroLeft[1]).toMatchObject({ i: "s2", x: 8, y: 0, w: 4, h: 6 });
+    expect(heroLeft[2]).toMatchObject({ i: "s3", x: 8, y: 6, w: 4, h: 6 });
+
+    const heroTop = buildGridPresetLayout(["s1", "s2", "s3"], "hero_top");
+    expect(heroTop[0]).toMatchObject({ i: "s1", x: 0, y: 0, w: 12, h: 7 });
+    expect(heroTop[1]).toMatchObject({ i: "s2", x: 0, y: 7, w: 6, h: 5 });
+    expect(heroTop[2]).toMatchObject({ i: "s3", x: 6, y: 7, w: 6, h: 5 });
+
+    // Preserves custom layout when visible slots match
+    const custom = [
+      { i: "s1", x: 0, y: 0, w: 9, h: 12 },
+      { i: "s2", x: 9, y: 0, w: 3, h: 12 },
+    ];
+    expect(reconcileGridLayout(custom, ["s1", "s2"], "even")).toEqual(custom);
+    // Reflows cleanly when a slot is popped out or added
+    const reflowed = reconcileGridLayout(custom, ["s1"], "even");
+    expect(reflowed).toEqual([{ i: "s1", x: 0, y: 0, w: 12, h: 12, minW: 3, minH: 3 }]);
+  });
+
+  it("normalizes per-tile configs and builds inset extent GeoJSON polygons", () => {
+    const tile = normalizeTileConfig({
+      tile_id: "tile-la",
+      title: "Los Angeles",
+      slot_id: "slot-solved",
+      renderMode: "raw",
+      cameraLink: "independent",
+      camera: { longitude: -118.24, latitude: 34.05, zoom: 8.8 },
+      baseLayer: "satellite",
+      showGenerators: false,
+      txMetric: "loading_pct",
+    });
+    expect(tile.cameraLink).toBe("independent");
+    expect(tile.camera.zoom).toBe(8.8);
+    expect(tile.baseLayer).toBe("satellite");
+    expect(tile.showGenerators).toBe(false);
+
+    const fc = buildInsetExtentGeoJson([
+      { tile_id: "tile-la", title: "Los Angeles", bounds: { w: -118.6, s: 33.7, e: -117.8, n: 34.3 } },
+    ]);
+    expect(fc.features).toHaveLength(1);
+    expect(fc.features[0].geometry.type).toBe("Polygon");
+    expect(fc.features[0].properties.title).toBe("Los Angeles");
   });
 });

@@ -50,6 +50,10 @@ function frameIdentity(entry) {
     const b = entry.builtin || {};
     return { kind: 'builtin-ts', layerId: b.layerId, entityId: b.entityId, dsId: b.dsId };
   }
+  if (entry.kind === 'compare-entity') {
+    const c = entry.compare || {};
+    return { kind: 'compare-entity', entityId: c.entity?.entity_id, layerKind: c.entity?.layerKind };
+  }
   return { kind: 'charts', ids: (entry.charts || []).map((c) => entityChartId(c)) };
 }
 
@@ -61,6 +65,11 @@ function frameMatchesIdentity(entry, ident) {
       && entry.builtin?.layerId === ident.layerId
       && entry.builtin?.entityId === ident.entityId
       && entry.builtin?.dsId === ident.dsId;
+  }
+  if (ident.kind === 'compare-entity') {
+    return entry.kind === 'compare-entity'
+      && entry.compare?.entity?.entity_id === ident.entityId
+      && entry.compare?.entity?.layerKind === ident.layerKind;
   }
   if (ident.kind === 'charts') {
     const mine = new Set((entry.charts || []).map((c) => entityChartId(c)));
@@ -77,6 +86,9 @@ function buildTransferPayload(entry) {
   }
   if (entry.kind === 'builtin-ts') {
     return { ...base, kind: 'builtin-ts', builtin: entry.builtin };
+  }
+  if (entry.kind === 'compare-entity') {
+    return { ...base, kind: 'compare-entity', compare: entry.compare };
   }
   return {
     ...base,
@@ -157,6 +169,28 @@ export default function useChartFrames({
       anchorMode: defaultAnchor,
     };
     setFrames((prev) => (prev.some(dup) ? prev : [...prev, entry]));
+    broadcastOpen(entry);
+  }, [defaultAnchor, broadcastOpen]);
+
+  const openCompareEntityChart = useCallback((compare, opts = {}) => {
+    const eid = compare?.entity?.entity_id;
+    if (!eid) return;
+    const lk = compare.entity?.layerKind || 'generators';
+    const isSame = (e) => e.kind === 'compare-entity'
+      && e.compare?.entity?.entity_id === eid
+      && (e.compare?.entity?.layerKind || 'generators') === lk;
+    const existing = framesRef.current.find(isSame);
+    if (existing) {
+      setFrames((prev) => prev.map((e) => (isSame(e) ? { ...e, compare } : e)));
+      return;
+    }
+    const entry = {
+      key: makeFrameKey(),
+      kind: 'compare-entity',
+      compare,
+      anchorMode: opts.anchorMode || defaultAnchor,
+    };
+    setFrames((prev) => (prev.some(isSame) ? prev.map((e) => (isSame(e) ? { ...e, compare } : e)) : [...prev, entry]));
     broadcastOpen(entry);
   }, [defaultAnchor, broadcastOpen]);
 
@@ -285,6 +319,31 @@ export default function useChartFrames({
           });
           return;
         }
+        // Cross-scenario compare entity timeseries frame.
+        if (payload.kind === 'compare-entity' && payload.compare?.entity?.entity_id) {
+          const c = payload.compare;
+          const eid = c.entity.entity_id;
+          const lk = c.entity.layerKind || 'generators';
+          setFrames((prev) => {
+            const exists = prev.some((e) => e.kind === 'compare-entity'
+              && e.compare?.entity?.entity_id === eid
+              && (e.compare?.entity?.layerKind || 'generators') === lk);
+            if (exists) {
+              return prev.map((e) => (e.kind === 'compare-entity'
+                && e.compare?.entity?.entity_id === eid
+                && (e.compare?.entity?.layerKind || 'generators') === lk
+                ? { ...e, compare: c }
+                : e));
+            }
+            return [...prev, {
+              key: makeFrameKey(),
+              kind: 'compare-entity',
+              compare: c,
+              anchorMode: panelAnchorOverride || normalizeFrameAnchor(payload.anchorMode) || defaultAnchor,
+            }];
+          });
+          return;
+        }
         // Scenario / extension frame. Dedup by chart identity so retry
         // sync-requests (or a mirror landing while a move is in flight)
         // don't pile up duplicates with fresh keys.
@@ -357,7 +416,7 @@ export default function useChartFrames({
           (id) => `${id.extName}::${id.specName}::${id.entityId || ''}`
         ));
         setFrames((prev) => prev.filter((entry) => {
-          if (entry.kind === 'builtin-ts' || entry.kind === 'panel') return true;
+          if (entry.kind === 'builtin-ts' || entry.kind === 'panel' || entry.kind === 'compare-entity') return true;
           const allMatch = (entry.charts || []).every(
             (c) => targets.has(entityChartId(c))
           );
@@ -412,6 +471,7 @@ export default function useChartFrames({
     openScenarioChart,
     openEntityChart,
     openBuiltinTimeseries,
+    openCompareEntityChart,
     openPanel,
     closeFrame,
     setAnchor,

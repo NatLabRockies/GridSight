@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Box,
   Button,
@@ -16,13 +16,17 @@ import {
 } from "@mui/material";
 import AddIcon from "@mui/icons-material/Add";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
+import ChevronLeftIcon from "@mui/icons-material/ChevronLeft";
+import ChevronRightIcon from "@mui/icons-material/ChevronRight";
 import CloseIcon from "@mui/icons-material/Close";
 import CompareIcon from "@mui/icons-material/Compare";
 import FitScreenIcon from "@mui/icons-material/FitScreen";
 import GridViewIcon from "@mui/icons-material/GridView";
 import LayersIcon from "@mui/icons-material/Layers";
+import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import PauseIcon from "@mui/icons-material/Pause";
 import PlayArrowIcon from "@mui/icons-material/PlayArrow";
+import ScheduleIcon from "@mui/icons-material/Schedule";
 import StarIcon from "@mui/icons-material/Star";
 import StarBorderIcon from "@mui/icons-material/StarBorder";
 import TableChartIcon from "@mui/icons-material/TableChart";
@@ -30,6 +34,7 @@ import {
   ALIGNMENT_MODES,
   DELTA_FLAVORS,
   GEN_DELTA_METRICS,
+  GRID_LAYOUT_PRESETS,
   TX_DELTA_METRICS,
   WINDOW_PRESETS,
 } from "../../lib/compareStyling.js";
@@ -50,6 +55,10 @@ export default function CompareTopBar({
   onRemoveSlot,
   layoutMode,
   onLayoutModeChange,
+  gridPreset = "even",
+  onGridPresetChange,
+  onAddTile,
+  tileCount = 0,
   alignment,
   onAlignmentChange,
   aggMode,
@@ -75,8 +84,49 @@ export default function CompareTopBar({
   scorecardOpen,
   onToggleScorecard,
   onFitBounds,
+  poppedOutSlots = null,
+  onRecallPopout,
 }) {
   const showTargetSelector = (layoutMode === "delta" || layoutMode === "swipe") && slots.length > 2;
+
+  // Smooth local scrubber value so dragging never starves/aborts backend fetches.
+  const [draftStep, setDraftStep] = useState(stepIndex);
+  const draggingRef = useRef(false);
+  const debounceTimerRef = useRef(null);
+  const maxStep = Math.max(0, (totalSteps || 0) - 1);
+
+  useEffect(() => {
+    if (!draggingRef.current) setDraftStep(stepIndex);
+  }, [stepIndex]);
+
+  useEffect(() => () => {
+    if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+  }, []);
+
+  const commitStep = (val) => {
+    if (debounceTimerRef.current) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+    const clamped = Math.max(0, Math.min(maxStep, Math.round(Number(val) || 0)));
+    setDraftStep(clamped);
+    onStepIndexChange(clamped);
+  };
+
+  const handleSliderChange = (_, rawVal) => {
+    draggingRef.current = true;
+    const next = Math.max(0, Math.min(maxStep, Math.round(Number(rawVal) || 0)));
+    setDraftStep(next);
+    if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+    debounceTimerRef.current = setTimeout(() => {
+      onStepIndexChange(next);
+    }, 150);
+  };
+
+  const handleSliderCommit = (_, rawVal) => {
+    draggingRef.current = false;
+    commitStep(rawVal);
+  };
 
   return (
     <Paper
@@ -131,6 +181,37 @@ export default function CompareTopBar({
           </ToggleButton>
         </ToggleButtonGroup>
 
+        {layoutMode === "grid" && onGridPresetChange && (
+          <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
+            <ToggleButtonGroup
+              size="small"
+              exclusive
+              value={gridPreset}
+              onChange={(_, v) => v && onGridPresetChange(v)}
+              sx={{ "& .MuiToggleButton-root": { py: 0.35, px: 0.8, fontSize: "0.7rem", textTransform: "none" } }}
+            >
+              {GRID_LAYOUT_PRESETS.map((p) => (
+                <ToggleButton key={p.id} value={p.id}>
+                  {p.label}
+                </ToggleButton>
+              ))}
+            </ToggleButtonGroup>
+            {onAddTile && tileCount < 9 && (
+              <Tooltip title="Add a new configurable map tile (can zoom into a city or show a different metric of the same scenario)">
+                <Button
+                  size="small"
+                  variant="outlined"
+                  startIcon={<AddIcon sx={{ fontSize: 14 }} />}
+                  onClick={onAddTile}
+                  sx={{ textTransform: "none", py: 0.3, px: 0.85, fontSize: "0.72rem" }}
+                >
+                  Tile
+                </Button>
+              </Tooltip>
+            )}
+          </Box>
+        )}
+
         <FormControl size="small" sx={{ minWidth: 140 }}>
           <Select
             value={alignment}
@@ -146,45 +227,83 @@ export default function CompareTopBar({
         </FormControl>
 
         {alignment === "summary" ? (
-          <ToggleButtonGroup
-            size="small"
-            exclusive
-            value={aggMode}
-            onChange={(_, v) => v && onAggModeChange(v)}
-            sx={{ "& .MuiToggleButton-root": { py: 0.35, px: 0.85, fontSize: "0.72rem", textTransform: "none" } }}
-          >
-            <ToggleButton value="mean">Mean</ToggleButton>
-            <ToggleButton value="peak">Peak</ToggleButton>
-            <ToggleButton value="sum">Sum</ToggleButton>
-          </ToggleButtonGroup>
+          <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
+            <ToggleButtonGroup
+              size="small"
+              exclusive
+              value={aggMode}
+              onChange={(_, v) => v && onAggModeChange(v)}
+              sx={{ "& .MuiToggleButton-root": { py: 0.35, px: 0.85, fontSize: "0.72rem", textTransform: "none" } }}
+            >
+              <ToggleButton value="mean">Mean</ToggleButton>
+              <ToggleButton value="peak">Peak</ToggleButton>
+              <ToggleButton value="sum">Sum</ToggleButton>
+            </ToggleButtonGroup>
+            <Tooltip title="Switch to hourly Sun–Sat timeline scrubbing">
+              <Button
+                size="small"
+                variant="outlined"
+                startIcon={<ScheduleIcon sx={{ fontSize: 14 }} />}
+                onClick={() => onAlignmentChange("sun_sat_window")}
+                sx={{ textTransform: "none", py: 0.3, px: 0.85, fontSize: "0.72rem" }}
+              >
+                Timeline
+              </Button>
+            </Tooltip>
+          </Box>
         ) : (
           <Box
             sx={{
               display: "flex",
               alignItems: "center",
-              gap: 1,
-              px: 1,
-              py: 0.25,
+              gap: 0.5,
+              px: 0.85,
+              py: 0.2,
               borderRadius: 1,
               border: "1px solid",
               borderColor: "divider",
-              minWidth: 230,
+              minWidth: 270,
             }}
           >
-            <IconButton size="small" onClick={onTogglePlaying} disabled={totalSteps <= 1} sx={{ p: 0.35 }}>
-              {playing ? <PauseIcon fontSize="small" /> : <PlayArrowIcon fontSize="small" />}
+            <Tooltip title={playing ? "Pause" : "Play hourly scrub"}>
+              <span>
+                <IconButton size="small" onClick={onTogglePlaying} disabled={maxStep <= 0} sx={{ p: 0.3 }}>
+                  {playing ? <PauseIcon fontSize="small" /> : <PlayArrowIcon fontSize="small" />}
+                </IconButton>
+              </span>
+            </Tooltip>
+            <IconButton
+              size="small"
+              onClick={() => commitStep(draftStep - 1)}
+              disabled={maxStep <= 0 || draftStep <= 0}
+              sx={{ p: 0.25 }}
+              aria-label="Previous hour"
+            >
+              <ChevronLeftIcon fontSize="small" />
             </IconButton>
             <Slider
               size="small"
               min={0}
-              max={Math.max(0, totalSteps - 1)}
-              value={Math.min(stepIndex, Math.max(0, totalSteps - 1))}
-              onChange={(_, v) => onStepIndexChange(Number(v))}
-              disabled={totalSteps <= 1}
-              sx={{ width: 110 }}
+              max={Math.max(1, maxStep)}
+              value={Math.min(draftStep, Math.max(1, maxStep))}
+              onChange={handleSliderChange}
+              onChangeCommitted={handleSliderCommit}
+              disabled={maxStep <= 0}
+              sx={{ width: 120, mx: 0.5 }}
             />
-            <Typography variant="caption" sx={{ fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>
-              {alignedLabel || `Step ${stepIndex + 1}/${Math.max(1, totalSteps)}`}
+            <IconButton
+              size="small"
+              onClick={() => commitStep(draftStep + 1)}
+              disabled={maxStep <= 0 || draftStep >= maxStep}
+              sx={{ p: 0.25 }}
+              aria-label="Next hour"
+            >
+              <ChevronRightIcon fontSize="small" />
+            </IconButton>
+            <Typography variant="caption" sx={{ fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap", ml: 0.25 }}>
+              {draggingRef.current
+                ? `Hour +${draftStep}h / ${totalSteps}`
+                : alignedLabel || `Step ${draftStep + 1}/${Math.max(1, totalSteps)}`}
             </Typography>
           </Box>
         )}
@@ -402,6 +521,20 @@ export default function CompareTopBar({
                   })}
                 </Select>
               </FormControl>
+
+              {poppedOutSlots?.has(slot.slot_id) && (
+                <Tooltip title="Popped out to another browser window — click to return pane here">
+                  <Chip
+                    size="small"
+                    icon={<OpenInNewIcon sx={{ fontSize: 12 }} />}
+                    label="External"
+                    color="primary"
+                    variant="outlined"
+                    onClick={() => onRecallPopout?.(slot.slot_id)}
+                    sx={{ height: 20, fontSize: "0.66rem", "& .MuiChip-label": { px: 0.6 } }}
+                  />
+                </Tooltip>
+              )}
 
               {slots.length > 2 && (
                 <IconButton

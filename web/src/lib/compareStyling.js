@@ -233,6 +233,98 @@ export function gridDimensionsForCount(count) {
   return { cols: 3, rows: 2 };
 }
 
+export const GRID_LAYOUT_PRESETS = [
+  { id: "even", label: "Even Grid" },
+  { id: "hero_left", label: "Hero Left" },
+  { id: "hero_top", label: "Hero Top" },
+];
+
+/**
+ * Generate a 12-col × 12-row react-grid-layout array for `slotIds` under a
+ * named preset:
+ *   - "even"      : balanced equal-sized tiles filling 12×12
+ *   - "hero_left" : first pane takes 8×12 on the left; remaining stack in 4×12 on the right
+ *   - "hero_top"  : first pane takes 12×7 on top; remaining tile across 12×5 below
+ */
+export function buildGridPresetLayout(slotIds, preset = "even") {
+  const ids = (slotIds || []).filter(Boolean);
+  const n = ids.length;
+  if (n === 0) return [];
+  if (n === 1) {
+    return [{ i: ids[0], x: 0, y: 0, w: 12, h: 12, minW: 3, minH: 3 }];
+  }
+
+  if (preset === "hero_left") {
+    const rest = ids.slice(1);
+    const out = [{ i: ids[0], x: 0, y: 0, w: 8, h: 12, minW: 3, minH: 3 }];
+    const baseH = Math.floor(12 / rest.length);
+    let y = 0;
+    rest.forEach((id, idx) => {
+      const h = idx === rest.length - 1 ? Math.max(3, 12 - y) : Math.max(3, baseH);
+      out.push({ i: id, x: 8, y, w: 4, h, minW: 3, minH: 3 });
+      y += h;
+    });
+    return out;
+  }
+
+  if (preset === "hero_top") {
+    const rest = ids.slice(1);
+    const out = [{ i: ids[0], x: 0, y: 0, w: 12, h: 7, minW: 3, minH: 3 }];
+    const baseW = Math.floor(12 / rest.length);
+    let x = 0;
+    rest.forEach((id, idx) => {
+      const w = idx === rest.length - 1 ? Math.max(3, 12 - x) : Math.max(3, baseW);
+      out.push({ i: id, x, y: 7, w, h: 5, minW: 3, minH: 3 });
+      x += w;
+    });
+    return out;
+  }
+
+  // Default: "even"
+  const { cols, rows } = gridDimensionsForCount(n);
+  const tileW = Math.floor(12 / cols);
+  const tileH = Math.floor(12 / rows);
+  return ids.map((id, idx) => {
+    const col = idx % cols;
+    const row = Math.floor(idx / cols);
+    const isLastInRow = col === cols - 1 || idx === n - 1;
+    const w = isLastInRow && col === cols - 1 ? 12 - col * tileW : tileW;
+    const h = row === rows - 1 ? 12 - row * tileH : tileH;
+    return {
+      i: id,
+      x: col * tileW,
+      y: row * tileH,
+      w,
+      h,
+      minW: 3,
+      minH: 3,
+    };
+  });
+}
+
+/**
+ * Reconcile a saved custom layout against the current visible `slotIds`.
+ * If the set of visible slot IDs changed (e.g. a pane was added, removed, or
+ * popped out), regenerates a clean preset layout so no stale gaps remain.
+ */
+export function reconcileGridLayout(currentLayout, slotIds, preset = "even") {
+  const ids = (slotIds || []).filter(Boolean);
+  if (!Array.isArray(currentLayout) || currentLayout.length !== ids.length) {
+    return buildGridPresetLayout(ids, preset);
+  }
+  const idSet = new Set(ids);
+  const valid = currentLayout.every(
+    (item) =>
+      item &&
+      idSet.has(item.i) &&
+      Number.isFinite(item.x) &&
+      Number.isFinite(item.y) &&
+      Number.isFinite(item.w) &&
+      Number.isFinite(item.h),
+  );
+  return valid ? currentLayout : buildGridPresetLayout(ids, preset);
+}
+
 /**
  * Raw (single-scenario) fill/stroke RGBA for a feature in Curtain Swipe A/B
  * or Multi-Pane "Raw" mode. Keeps native technology / voltage colors and
@@ -364,6 +456,74 @@ export function decodeCompareSlotParam(encoded) {
 }
 
 /**
+ * Normalize a per-tile configuration entry (decoupled from ScenarioSlice so
+ * multiple tiles can inspect the same scenario at different zooms, basemaps,
+ * layers, or metrics).
+ */
+export function normalizeTileConfig(raw, fallbackSlotId = null, idx = 0) {
+  const slotId = raw?.slot_id || fallbackSlotId || `slot-${idx + 1}`;
+  const tileId = raw?.tile_id || `tile-${idx + 1}`;
+  const cam =
+    raw?.camera && Number.isFinite(raw.camera.longitude) && Number.isFinite(raw.camera.latitude)
+      ? {
+          longitude: Number(raw.camera.longitude),
+          latitude: Number(raw.camera.latitude),
+          zoom: Number.isFinite(raw.camera.zoom) ? Number(raw.camera.zoom) : 6,
+          bearing: Number(raw.camera.bearing || 0),
+          pitch: Number(raw.camera.pitch || 0),
+        }
+      : null;
+  return {
+    tile_id: tileId,
+    title: raw?.title ? String(raw.title) : "",
+    slot_id: slotId,
+    renderMode: raw?.renderMode || "auto", // "auto" | "raw" | "delta"
+    cameraLink: raw?.cameraLink === "independent" ? "independent" : "linked",
+    camera: cam,
+    baseLayer: raw?.baseLayer || null,
+    showGenerators: raw?.showGenerators === undefined ? null : raw.showGenerators,
+    showTransmission: raw?.showTransmission === undefined ? null : raw.showTransmission,
+    genMetric: raw?.genMetric || null,
+    txMetric: raw?.txMetric || null,
+    deltaFlavor: raw?.deltaFlavor || null,
+  };
+}
+
+/**
+ * Build a GeoJSON FeatureCollection of bounding-box rectangles for independent
+ * zoomed-in inset tiles so an overview map can show where each inset is looking.
+ */
+export function buildInsetExtentGeoJson(insets) {
+  const features = [];
+  for (const ins of insets || []) {
+    const b = ins?.bounds;
+    if (!b || !Number.isFinite(b.w) || !Number.isFinite(b.s) || !Number.isFinite(b.e) || !Number.isFinite(b.n)) {
+      continue;
+    }
+    features.push({
+      type: "Feature",
+      geometry: {
+        type: "Polygon",
+        coordinates: [
+          [
+            [b.w, b.s],
+            [b.e, b.s],
+            [b.e, b.n],
+            [b.w, b.n],
+            [b.w, b.s],
+          ],
+        ],
+      },
+      properties: {
+        tile_id: ins.tile_id,
+        title: ins.title || ins.tile_id,
+      },
+    });
+  }
+  return { type: "FeatureCollection", features };
+}
+
+/**
  * Serialize/deserialize comparison config cleanly for Story chapters & Pop-Out URLs.
  */
 export function serializeCompareConfig(cfg) {
@@ -382,6 +542,11 @@ export function serializeCompareConfig(cfg) {
     baselineSlotId: cfg.baselineSlotId || null,
     targetSlotId: cfg.targetSlotId || null,
     paneModes: cfg.paneModes ? { ...cfg.paneModes } : {},
+    gridPreset: cfg.gridPreset || "even",
+    tileTree: cfg.tileTree ? JSON.parse(JSON.stringify(cfg.tileTree)) : null,
+    tiles: Array.isArray(cfg.tiles)
+      ? cfg.tiles.map((t, i) => normalizeTileConfig(t, t?.slot_id, i))
+      : null,
     dividerPct: Number.isFinite(cfg.dividerPct) ? cfg.dividerPct : 50,
     swipeRightMode: cfg.swipeRightMode || "raw_b",
     scorecardOpen: Boolean(cfg.scorecardOpen),

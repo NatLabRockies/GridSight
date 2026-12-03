@@ -3,7 +3,7 @@
   "version": 2,
   "story": {
     "name": "Cross-Scenario Comparison Walkthrough",
-    "description": "Interactive 8-chapter tour of GridSight's N-way Cross-Scenario Comparison workspace across CATS-TEST (Base System, 2012 Prep, and 2019 OpFlow Solved): Alpha-Emphasis Dimming, Diverging ramps, Curtain Swipe, Sun\u2013Sat stress weeks, Synchronized Multi-Pane Grid + Pop-Out, Bulk PCM KPI Scorecard, and Plotly asset residual drilldown.",
+    "description": "Interactive 9-chapter tour of GridSight's N-way Cross-Scenario Comparison and Multi-Tile Tiling workspace across CATS-TEST: Alpha-Emphasis Dimming, Diverging ramps, Curtain Swipe, Sun\u2013Sat stress weeks, Native BSP Tiling Grid + Pop-Out, Bulk PCM KPI Scorecard, Plotly asset residual drilldown, and Single-Scenario Multi-Scale City Insets.",
     "guiding_prompt": "You are guiding an operator or automated verifier through GridSight's Cross-Scenario Comparison feature using the CATS-TEST California dataset (2,149 generators, 10,816 transmission branches across 3 pipeline stages: cats-base-system, weather-2012-prep, and weather-2019-opflow). Each chapter demonstrates a distinct comparison layout, delta visual flavor, time-alignment mode, or analytical drawer. Highlight lossless load-sign and negative-generation storage accounting, union-topology lifecycle markers (common/added/retired), and how multi-monitor pop-out tabs sync viewport and relative clock via StateBus."
   },
   "steps": [
@@ -376,6 +376,7 @@
                 "slot-solved": "delta",
                 "slot-system": "raw_b"
               },
+              "gridPreset": "hero_left",
               "dividerPct": 50,
               "swipeRightMode": "raw_b",
               "scorecardOpen": false,
@@ -575,6 +576,125 @@
                   "window_preset": "full",
                   "start_ts": null,
                   "end_ts": null
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "sort_order": 9,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Multiple tiles can inspect the SAME scenario at different zoom levels, basemaps, and layers. Here California Overview (left) draws live blue extent rectangles for two independent city insets on the right: SF Bay Area (Satellite basemap + Generation) and Los Angeles Basin (Transmission Loading only). Click the sliders icon on any tile to customize or split it, or drive layouts directly via the configure_compare_tiles MCP tool.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Add a fourth tile zoomed into San Diego showing generator curtailment.",
+        "Swap the Los Angeles Basin tile into the Hero Left slot."
+      ],
+      "perspective": {
+        "name": "9. Multi-Scale City Insets (Per-Tile Config)",
+        "description": "Single scenario rendered across 3 independently configured BSP tiles: California Overview + SF Bay (Satellite) + Los Angeles (Tx Loading).",
+        "config": {
+          "version": 1,
+          "view": {
+            "latitude": 37.2,
+            "longitude": -119.5,
+            "zoom": 5.4,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "basemap": "dark-matter",
+          "scenario": {
+            "project": "CATS-TEST",
+            "scenario": "weather-2019-opflow"
+          },
+          "compare": {
+            "active": true,
+            "config": {
+              "version": 1,
+              "layoutMode": "grid",
+              "gridPreset": "hero_left",
+              "alignment": "summary",
+              "aggMode": "mean",
+              "stepIndex": 0,
+              "deltaFlavor": "alpha_emphasis",
+              "alphaFloor": 28,
+              "genMetric": "generation",
+              "txMetric": "loading_pct",
+              "showGenerators": true,
+              "showTransmission": true,
+              "baselineSlotId": "slot-solved",
+              "targetSlotId": "slot-solved",
+              "paneModes": {},
+              "dividerPct": 50,
+              "swipeRightMode": "raw_b",
+              "scorecardOpen": false,
+              "selectedEntity": null,
+              "slots": [
+                {
+                  "slot_id": "slot-solved",
+                  "project": "CATS-TEST",
+                  "scenario": "weather-2019-opflow",
+                  "label": "Weather 2019 (OpFlow Solved)",
+                  "window_preset": "full",
+                  "start_ts": null,
+                  "end_ts": null
+                }
+              ],
+              "tiles": [
+                {
+                  "tile_id": "tile-ca-overview",
+                  "title": "California Overview (2019 OpFlow)",
+                  "slot_id": "slot-solved",
+                  "renderMode": "raw",
+                  "cameraLink": "independent",
+                  "camera": {
+                    "longitude": -119.5,
+                    "latitude": 37.0,
+                    "zoom": 5.3,
+                    "bearing": 0,
+                    "pitch": 0
+                  },
+                  "baseLayer": "dark-matter",
+                  "showGenerators": true,
+                  "showTransmission": true
+                },
+                {
+                  "tile_id": "tile-sf-bay",
+                  "title": "SF Bay Area (Satellite \u00b7 Gen)",
+                  "slot_id": "slot-solved",
+                  "renderMode": "raw",
+                  "cameraLink": "independent",
+                  "camera": {
+                    "longitude": -122.15,
+                    "latitude": 37.75,
+                    "zoom": 8.6,
+                    "bearing": 0,
+                    "pitch": 0
+                  },
+                  "baseLayer": "satellite",
+                  "showGenerators": true,
+                  "showTransmission": true
+                },
+                {
+                  "tile_id": "tile-la-basin",
+                  "title": "Los Angeles Basin (Tx Loading)",
+                  "slot_id": "slot-solved",
+                  "renderMode": "raw",
+                  "cameraLink": "independent",
+                  "camera": {
+                    "longitude": -118.15,
+                    "latitude": 34.0,
+                    "zoom": 8.7,
+                    "bearing": 0,
+                    "pitch": 0
+                  },
+                  "baseLayer": "dark-matter",
+                  "showGenerators": false,
+                  "showTransmission": true,
+                  "txMetric": "loading_pct"
                 }
               ]
             }

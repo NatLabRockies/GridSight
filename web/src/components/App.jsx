@@ -221,6 +221,8 @@ export function App() {
   const [compareOpen, setCompareOpen] = useState(false);
   const [compareConfig, setCompareConfig] = useState(null);
   const [compareMountKey, setCompareMountKey] = useState(0);
+  const [compareStepIndex, setCompareStepIndex] = useState(null);
+  const [compareStepRequest, setCompareStepRequest] = useState(null);
   const compareOpenRef = useRef(false);
   compareOpenRef.current = compareOpen;
   const compareConfigRef = useRef(null);
@@ -272,6 +274,7 @@ export function App() {
     openScenarioChart: hookOpenScenarioChart,
     openEntityChart,
     openBuiltinTimeseries,
+    openCompareEntityChart,
     openPanel,
     closeFrame: closeScenarioChart,
     setAnchor: setScenarioChartAnchor,
@@ -357,6 +360,10 @@ export function App() {
     }
   };
   const candidateTitleFor = (entry) => {
+    if (entry.kind === 'compare-entity') {
+      const c = entry.compare || {};
+      return c.entity?.properties?.name || c.entity?.entity_id || 'Compare Entity';
+    }
     if (entry.kind === 'builtin-ts') {
       const b = entry.builtin || {};
       return `${b.label || 'Timeseries'} — ${b.entityId}`;
@@ -1221,6 +1228,8 @@ export function App() {
     setScenarioChartAnchor, setScenarioChartGeom, transferScenarioChart, openScenarioCharts,
     combineScenarioCharts, splitScenarioChart, candidateTitleFor,
     inputControlRefreshKey: versions.state.inputControlRefreshKey,
+    compareStepIndex,
+    onCompareScrubStep: (idx) => setCompareStepRequest({ index: idx, seq: Date.now() }),
   });
 
   // The previous scrub path here POSTed /api/datasets/rows for one row per
@@ -1625,6 +1634,11 @@ export function App() {
           }).catch((e) => console.error('[inspect-layers] upload failed', e));
         } else if (payload.type === 'set-legend-open') {
           setLegendOpen(!!payload.open);
+        } else if (payload.type === 'configure-compare') {
+          const active = payload.active !== false;
+          setCompareConfig(payload.config || null);
+          setCompareOpen(active);
+          if (active) setCompareMountKey((k) => k + 1);
         } else if (payload.type === 'capture-view' && payload.requestId) {
           // MCP capture_view: render the window to a PNG and hand it back.
           const { captureView } = await import('../lib/captureView.js');
@@ -2122,6 +2136,11 @@ export function App() {
             initialConfig={compareConfig}
             onConfigChange={setCompareConfig}
             onExit={() => setCompareOpen(false)}
+            onOpenEntityChart={(payload) => openCompareEntityChart(payload)}
+            externalStepRequest={compareStepRequest}
+            onStepReport={setCompareStepIndex}
+            clockState={clockState}
+            updateClockState={updateClockState}
           />
         </Suspense>
       )}

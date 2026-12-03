@@ -105,6 +105,9 @@ export function captureViewState({
       if (entry.kind === 'builtin-ts') {
         return { ...base, builtin: { ...entry.builtin } };
       }
+      if (entry.kind === 'compare-entity') {
+        return { ...base, compare: cloneShallow(entry.compare) };
+      }
       return {
         ...base,
         charts: (entry.charts || []).map((c) => ({
@@ -211,6 +214,9 @@ export function applyViewState(blob, dispatchers = {}) {
       if (f.kind === 'builtin-ts') {
         return { ...base, kind: 'builtin-ts', builtin: f.builtin || {} };
       }
+      if (f.kind === 'compare-entity') {
+        return { ...base, kind: 'compare-entity', compare: f.compare || {} };
+      }
       // Tolerate both blob shapes:
       //   - newer captures store the chart spec under `chartSpec`
       //     (so the destination doesn't re-resolve from the registry)
@@ -300,6 +306,9 @@ export function viewStateMatches(blobA, blobB) {
   const frameSig = (frames) => (frames || []).map((f) => {
     if (f.kind === 'builtin-ts') {
       return `b:${f.builtin?.layerId}:${f.builtin?.entityId}:${f.builtin?.dsId}`;
+    }
+    if (f.kind === 'compare-entity') {
+      return `c:${f.compare?.entity?.entity_id}:${f.compare?.entity?.layerKind || ''}`;
     }
     return 's:' + (f.charts || []).map(
       (c) => `${c.extName}::${c.chartName}::${c.entityId || ''}`

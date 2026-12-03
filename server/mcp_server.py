@@ -2140,5 +2140,74 @@ def get_comparison_entity_series(
     return r.json()
 
 
+@mcp.tool()
+def configure_compare_tiles(
+    slots: list[dict],
+    tiles: list[dict] | None = None,
+    layout_mode: str = "grid",
+    grid_preset: str = "hero_left",
+    tile_tree: dict | None = None,
+    baseline_slot_id: str | None = None,
+    alignment: str = "summary",
+    agg_mode: str = "mean",
+    step_index: int = 0,
+    delta_flavor: str = "alpha_emphasis",
+    alpha_floor: int = 28,
+    gen_metric: str = "generation",
+    tx_metric: str = "loading_pct",
+    show_generators: bool = True,
+    show_transmission: bool = True,
+    scorecard_open: bool = False,
+) -> str:
+    """Open and configure the Cross-Scenario Comparison / Multi-Tile workspace live.
+
+    Supports both cross-scenario comparisons AND single-scenario multi-scale
+    views (e.g., a state-wide Hero Left overview tile alongside independent
+    zoomed-in city inset tiles with custom basemaps, layers, or metrics).
+
+    Args:
+        slots: List of ScenarioSlice dicts:
+            [{"slot_id": "s1", "project": "CATS-TEST", "scenario": "weather-2019-opflow",
+              "label": "2019 OpFlow", "window_preset": "full"}, ...]
+        tiles: Optional list of per-tile configs (multiple tiles may point to the
+            same slot_id!):
+            [{"tile_id": "overview", "title": "California Overview", "slot_id": "s1",
+              "renderMode": "raw", "cameraLink": "independent",
+              "camera": {"longitude": -119.5, "latitude": 37.2, "zoom": 5.4}},
+             {"tile_id": "sf", "title": "SF Bay Area", "slot_id": "s1",
+              "renderMode": "raw", "cameraLink": "independent",
+              "camera": {"longitude": -122.25, "latitude": 37.75, "zoom": 8.7},
+              "baseLayer": "satellite"},
+             {"tile_id": "la", "title": "Los Angeles Tx", "slot_id": "s1",
+              "renderMode": "raw", "cameraLink": "independent",
+              "camera": {"longitude": -118.24, "latitude": 34.05, "zoom": 8.8},
+              "showGenerators": False, "showTransmission": True, "txMetric": "loading_pct"}]
+        layout_mode: "grid" | "delta" | "swipe"
+        grid_preset: "hero_left" | "hero_top" | "even"
+        tile_tree: Optional custom BSP split tree ({type:"split", direction:"row"|"col",
+            ratio:0.65, first:..., second:...} or {type:"leaf", slotId:"<tile_id>"}).
+    """
+    cfg: dict[str, Any] = {
+        "version": 1,
+        "layoutMode": layout_mode,
+        "gridPreset": grid_preset,
+        "tileTree": tile_tree,
+        "slots": slots,
+        "tiles": tiles,
+        "baselineSlotId": baseline_slot_id or (slots[0].get("slot_id") if slots else None),
+        "alignment": alignment,
+        "aggMode": agg_mode,
+        "stepIndex": step_index,
+        "deltaFlavor": delta_flavor,
+        "alphaFloor": alpha_floor,
+        "genMetric": gen_metric,
+        "txMetric": tx_metric,
+        "showGenerators": show_generators,
+        "showTransmission": show_transmission,
+        "scorecardOpen": scorecard_open,
+    }
+    return _inject("mcp", {"type": "configure-compare", "active": True, "config": cfg})
+
+
 if __name__ == "__main__":
     mcp.run()

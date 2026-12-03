@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Box, CircularProgress, Paper, Typography } from "@mui/material";
+import { useTheme } from "@mui/material/styles";
 import MapView, { useControl } from "react-map-gl/maplibre";
 import { MapboxOverlay as DeckOverlay } from "@deck.gl/mapbox";
 import { GeoJsonLayer } from "@deck.gl/layers";
@@ -48,8 +49,16 @@ export default function CompareMapPane({
   loading = false,
   fitBoundsCmd = null, // { bounds: [[w, s], [e, n]], seq: number }
   interactive = true,
+  resizing = false,
+  insetExtentsFc = null, // optional GeoJSON FeatureCollection of zoomed-in inset bboxes
+  onBoundsChange = null, // (paneId, { w, s, e, n }) => void
 }) {
+  const theme = useTheme();
+  const panel = theme.custom?.panel || {};
+  const containerRef = useRef(null);
   const mapRef = useRef(null);
+  const resizingRef = useRef(resizing);
+  resizingRef.current = resizing;
   const [hoverInfo, setHoverInfo] = useState(null);
 
   useEffect(() => {
@@ -62,6 +71,64 @@ export default function CompareMapPane({
       /* map not yet ready */
     }
   }, [fitBoundsCmd?.seq]);
+
+  // Keep MapLibre & deck.gl crisp on container resize, EXCEPT during active
+  // sash drag (resizing=true) where frequent WebGL backbuffer reallocations
+  // cause visible flicker. Resize once cleanly when the drag finishes.
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    let rafId = null;
+    const ro = new ResizeObserver(() => {
+      if (resizingRef.current) return;
+      if (rafId != null) cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        try {
+          mapRef.current?.getMap?.()?.resize();
+        } catch {
+          /* ignore */
+        }
+      });
+    });
+    ro.observe(el);
+    return () => {
+      if (rafId != null) cancelAnimationFrame(rafId);
+      ro.disconnect();
+    };
+  }, []);
+
+  const reportBounds = () => {
+    if (!onBoundsChange) return;
+    const b = mapRef.current?.getMap?.()?.getBounds?.();
+    if (b) {
+      onBoundsChange(paneId, {
+        w: b.getWest(),
+        s: b.getSouth(),
+        e: b.getEast(),
+        n: b.getNorth(),
+      });
+    }
+  };
+
+  const prevResizingRef = useRef(false);
+  useEffect(() => {
+    if (prevResizingRef.current && !resizing) {
+      const rafId = requestAnimationFrame(() => {
+        try {
+          mapRef.current?.getMap?.()?.resize();
+          reportBounds();
+        } catch {
+          /* ignore */
+        }
+      });
+      prevResizingRef.current = false;
+      return () => cancelAnimationFrame(rafId);
+    }
+    prevResizingRef.current = resizing;
+    if (resizing) setHoverInfo(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resizing]);
 
   const isRaw = renderMode === "raw_a" || renderMode === "raw_b";
   const rawField = renderMode === "raw_a" ? "val_a" : "val_b";
@@ -204,6 +271,22 @@ export default function CompareMapPane({
       );
     }
 
+    if (insetExtentsFc?.features?.length) {
+      out.push(
+        new GeoJsonLayer({
+          id: `compare-insets-${paneId}`,
+          data: insetExtentsFc,
+          pickable: false,
+          stroked: true,
+          filled: true,
+          lineWidthUnits: "pixels",
+          getLineWidth: 2,
+          getLineColor: [56, 189, 248, 220],
+          getFillColor: [56, 189, 248, 28],
+        }),
+      );
+    }
+
     return out;
   }, [
     paneId,
@@ -219,27 +302,88 @@ export default function CompareMapPane({
     alphaFloor,
     renderMode,
     onEntityClick,
+    insetExtentsFc,
   ]);
 
   const hp = hoverInfo?.props;
+  const containerW = containerRef.current?.clientWidth || 720;
+  const containerH = containerRef.current?.clientHeight || 480;
+  const tooltipLeft = hoverInfo
+    ? Math.max(8, Math.min(hoverInfo.x + 14, containerW - 268))
+    : 8;
+  const tooltipTop = hoverInfo
+    ? Math.max(8, Math.min(hoverInfo.y + 14, containerH - 128))
+    : 8;
 
   return (
-    <Box sx={{ position: "relative", width: "100%", height: "100%", overflow: "hidden" }}>
-      <MapView
-        ref={mapRef}
-        longitude={camera.longitude}
-        latitude={camera.latitude}
-        zoom={camera.zoom}
-        bearing={camera.bearing ?? 0}
-        pitch={camera.pitch ?? 0}
-        interactive={interactive}
-        mapStyle={mapStyle}
-        style={{ width: "100%", height: "100%" }}
-        onMove={(evt) => onCameraChange?.(evt.viewState, paneId)}
-        onMoveEnd={(evt) => onCameraEnd?.(evt.viewState, paneId)}
+    <Box
+      ref={containerRef}
+      sx={{
+        position: "relative",
+        width: "100%",
+        height: "100%",
+        overflow: "hidden",
+        bgcolor: "background.default",
+      }}
+    >
+      <Box
+        sx={{
+          width: "100%",
+          height: "100%",
+          visibility: resizing ? "hidden" : "visible",
+          pointerEvents: resizing ? "none" : "auto",
+        }}
       >
-        <CompareDeckOverlay layers={layers} />
-      </MapView>
+        <MapView
+          ref={mapRef}
+          longitude={camera.longitude}
+          latitude={camera.latitude}
+          zoom={camera.zoom}
+          bearing={camera.bearing ?? 0}
+          pitch={camera.pitch ?? 0}
+          interactive={interactive && !resizing}
+          mapStyle={mapStyle}
+          style={{ width: "100%", height: "100%" }}
+          onLoad={reportBounds}
+          onMove={(evt) => onCameraChange?.(evt.viewState, paneId)}
+          onMoveEnd={(evt) => {
+            reportBounds();
+            onCameraEnd?.(evt.viewState, paneId);
+          }}
+        >
+          <CompareDeckOverlay layers={resizing ? [] : layers} />
+        </MapView>
+      </Box>
+
+      {resizing && (
+        <Box
+          sx={{
+            position: "absolute",
+            inset: 0,
+            zIndex: 8,
+            pointerEvents: "none",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            bgcolor: "background.default",
+          }}
+        >
+          <Typography
+            variant="caption"
+            sx={{
+              px: 1.25,
+              py: 0.4,
+              borderRadius: 1,
+              color: "text.secondary",
+              border: "1px dashed",
+              borderColor: "divider",
+              bgcolor: panel.bgcolor || "background.paper",
+            }}
+          >
+            Resizing pane…
+          </Typography>
+        </Box>
+      )}
 
       {headerSlot && (
         <Box
@@ -272,8 +416,11 @@ export default function CompareMapPane({
             px: 1.25,
             py: 0.5,
             borderRadius: 1,
-            bgcolor: "rgba(15, 23, 42, 0.82)",
-            color: "#f8fafc",
+            bgcolor: panel.bgcolor || "background.paper",
+            color: panel.color || "text.primary",
+            border: panel.border || "1px solid",
+            borderColor: panel.border ? undefined : "divider",
+            backdropFilter: panel.backdropFilter || "blur(10px)",
           }}
         >
           <CircularProgress size={13} color="inherit" />
@@ -286,23 +433,25 @@ export default function CompareMapPane({
           elevation={6}
           sx={{
             position: "absolute",
-            left: Math.min(hoverInfo.x + 14, 720),
-            top: Math.max(8, hoverInfo.y + 14),
+            left: tooltipLeft,
+            top: tooltipTop,
             zIndex: 25,
             pointerEvents: "none",
             px: 1.25,
             py: 0.75,
             maxWidth: 260,
-            bgcolor: "rgba(15, 23, 42, 0.92)",
-            color: "#f8fafc",
-            border: "1px solid rgba(148, 163, 184, 0.3)",
+            bgcolor: panel.bgcolor || "background.paper",
+            color: panel.color || "text.primary",
+            border: panel.border || "1px solid",
+            borderColor: panel.border ? undefined : "divider",
+            backdropFilter: panel.backdropFilter || "blur(10px)",
             borderRadius: 1,
           }}
         >
-          <Typography variant="caption" sx={{ fontWeight: 700, display: "block" }}>
+          <Typography variant="caption" sx={{ fontWeight: 700, display: "block", color: "inherit" }}>
             {hp.name || hp.entity_id}
           </Typography>
-          <Typography variant="caption" sx={{ color: "#94a3b8", display: "block", fontSize: "0.68rem" }}>
+          <Typography variant="caption" sx={{ color: "text.secondary", display: "block", fontSize: "0.68rem" }}>
             {hp.display_group || hp.voltage_class || hoverInfo.layerKind}
             {hp.lifecycle && hp.lifecycle !== "common" ? ` · ${hp.lifecycle.toUpperCase()}` : ""}
           </Typography>
@@ -330,7 +479,7 @@ export default function CompareMapPane({
               </>
             )}
           </Box>
-          <Typography variant="caption" sx={{ color: "#64748b", fontSize: "0.65rem", display: "block", mt: 0.25 }}>
+          <Typography variant="caption" sx={{ color: "text.secondary", opacity: 0.8, fontSize: "0.65rem", display: "block", mt: 0.25 }}>
             Click asset for N-scenario chart
           </Typography>
         </Paper>

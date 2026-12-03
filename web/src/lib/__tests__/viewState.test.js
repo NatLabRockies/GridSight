@@ -59,4 +59,27 @@ describe('captureViewState', () => {
       config: blob.compare.config,
     });
   });
+
+  it('captures and restores compare-entity ChartFrames', () => {
+    const compareFrame = {
+      kind: 'compare-entity',
+      anchorMode: 'side-right',
+      compare: {
+        entity: { entity_id: 'cats-solar-57378-AVSR', layerKind: 'generators', properties: { name: 'AVSR' } },
+        slots: [{ slot_id: 's1', project: 'CATS-TEST', scenario: 'weather-2019-opflow' }],
+        baselineSlotId: 's1',
+        alignment: 'sun_sat_window',
+      },
+    };
+    const blob = captureViewState({ openScenarioCharts: [compareFrame] });
+    expect(blob.chartFrames).toHaveLength(1);
+    expect(blob.chartFrames[0].kind).toBe('compare-entity');
+    expect(blob.chartFrames[0].anchorMode).toBe('side-right');
+
+    const setOpenScenarioCharts = vi.fn();
+    applyViewState(blob, { setOpenScenarioCharts });
+    const restored = setOpenScenarioCharts.mock.calls[0][0];
+    expect(restored[0].kind).toBe('compare-entity');
+    expect(restored[0].compare.entity.entity_id).toBe('cats-solar-57378-AVSR');
+  });
 });
