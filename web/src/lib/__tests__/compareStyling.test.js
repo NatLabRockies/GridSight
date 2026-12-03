@@ -139,11 +139,19 @@ describe("compareStyling 4-flavor delta engine", () => {
       baseLayer: "satellite",
       showGenerators: false,
       txMetric: "loading_pct",
+      genRadiusMult: 2.5,
+      txWidthMult: 3.0,
+      layerStyles: { GeneratorLayer: { radiusScale: 0.12, opacity: 0.9 } },
+      sourcePerspectiveId: 42,
     });
     expect(tile.cameraLink).toBe("independent");
     expect(tile.camera.zoom).toBe(8.8);
     expect(tile.baseLayer).toBe("satellite");
     expect(tile.showGenerators).toBe(false);
+    expect(tile.genRadiusMult).toBe(2.5);
+    expect(tile.txWidthMult).toBe(3.0);
+    expect(tile.layerStyles.GeneratorLayer.radiusScale).toBe(0.12);
+    expect(tile.sourcePerspectiveId).toBe(42);
 
     const fc = buildInsetExtentGeoJson([
       { tile_id: "tile-la", title: "Los Angeles", bounds: { w: -118.6, s: 33.7, e: -117.8, n: 34.3 } },

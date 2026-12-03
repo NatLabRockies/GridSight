@@ -200,6 +200,7 @@ export default function CompareWorkspace({
   onConfigChange,
   onExit,
   onOpenEntityChart,
+  onStartTileStyling = null,  // ({ tileId, tile, slot, camera, baseLayer }) => void
   externalStepRequest = null, // { index: number, seq: number } from docked/tray chart click
   onStepReport,               // (stepIndex: number) => void so docked/tray charts show playhead
   clockState = null,
@@ -268,6 +269,13 @@ export default function CompareWorkspace({
   const [txMetric, setTxMetric] = useState(
     () => (isPopout ? popoutSpec.txMetric : initialConfig?.txMetric) || "loading_pct",
   );
+  const [genRadiusMult, setGenRadiusMult] = useState(
+    () => Number((isPopout ? popoutSpec.genRadiusMult : initialConfig?.genRadiusMult) ?? 1) || 1,
+  );
+  const [txWidthMult, setTxWidthMult] = useState(
+    () => Number((isPopout ? popoutSpec.txWidthMult : initialConfig?.txWidthMult) ?? 1) || 1,
+  );
+  const popoutLayerStyles = isPopout ? popoutSpec?.layerStyles || null : null;
   const [paneModes, setPaneModes] = useState(() => initialConfig?.paneModes || {});
   const [gridPreset, setGridPreset] = useState(() => initialConfig?.gridPreset || "even");
   const [tileTree, setTileTree] = useState(() => initialConfig?.tileTree || null);
@@ -478,6 +486,8 @@ export default function CompareWorkspace({
         txMetric,
         showGenerators,
         showTransmission,
+        genRadiusMult,
+        txWidthMult,
         baselineSlotId: baselineSlot?.slot_id || null,
         targetSlotId: targetSlot?.slot_id || null,
         paneModes,
@@ -504,6 +514,8 @@ export default function CompareWorkspace({
     txMetric,
     showGenerators,
     showTransmission,
+    genRadiusMult,
+    txWidthMult,
     baselineSlot?.slot_id,
     targetSlot?.slot_id,
     paneModes,
@@ -1278,6 +1290,9 @@ export default function CompareWorkspace({
       txMetric: effTxM,
       showGenerators: effShowG,
       showTransmission: effShowT,
+      genRadiusMult: tile.genRadiusMult ?? genRadiusMult,
+      txWidthMult: tile.txWidthMult ?? txWidthMult,
+      layerStyles: tile.layerStyles || null,
       baseLayer: tile.baseLayer || baseLayer,
       camera: tile.cameraLink === "independent" && tile.camera ? tile.camera : camera,
     });
@@ -1365,6 +1380,9 @@ export default function CompareWorkspace({
             nativeVersion={popNativePipe ? pipelineVersion + popNativePipe.tsVersion : 0}
             isAnimating={isAnimatingNow}
             transitionDuration={animTransitionMs}
+            genRadiusMult={genRadiusMult}
+            txWidthMult={txWidthMult}
+            layerStyles={popoutLayerStyles}
             genFc={pairRes.genFc}
             genValues={pairRes.genValues}
             genVersion={pairRes.genVersion}
@@ -1494,6 +1512,10 @@ export default function CompareWorkspace({
         onToggleTransmission={() => setShowTransmission((v) => !v)}
         txMetric={txMetric}
         onTxMetricChange={setTxMetric}
+        genRadiusMult={genRadiusMult}
+        onGenRadiusMultChange={setGenRadiusMult}
+        txWidthMult={txWidthMult}
+        onTxWidthMultChange={setTxWidthMult}
         scorecardOpen={scorecardOpen}
         onToggleScorecard={() => setScorecardOpen((v) => !v)}
         onFitBounds={handleFitBounds}
@@ -1519,6 +1541,8 @@ export default function CompareWorkspace({
               onCameraEnd={handleCameraEnd}
               isAnimating={isAnimatingNow}
               transitionDuration={animTransitionMs}
+              genRadiusMult={genRadiusMult}
+              txWidthMult={txWidthMult}
               genFc={primaryResult?.genFc}
               genValues={primaryResult?.genValues}
               genVersion={primaryResult?.genVersion}
@@ -1590,6 +1614,8 @@ export default function CompareWorkspace({
                 nativeVersion={swipePipeA ? pipelineVersion + swipePipeA.tsVersion : 0}
                 isAnimating={isAnimatingNow}
                 transitionDuration={animTransitionMs}
+                genRadiusMult={genRadiusMult}
+                txWidthMult={txWidthMult}
                 genFc={primaryResult?.genFc}
                 genValues={primaryResult?.genValues}
                 genVersion={primaryResult?.genVersion}
@@ -1628,6 +1654,8 @@ export default function CompareWorkspace({
                 nativeVersion={swipePipeB ? pipelineVersion + swipePipeB.tsVersion : 0}
                 isAnimating={isAnimatingNow}
                 transitionDuration={animTransitionMs}
+                genRadiusMult={genRadiusMult}
+                txWidthMult={txWidthMult}
                 genFc={primaryResult?.genFc}
                 genValues={primaryResult?.genValues}
                 genVersion={primaryResult?.genVersion}
@@ -1830,6 +1858,9 @@ export default function CompareWorkspace({
                   nativeVersion={tileNativePipe ? pipelineVersion + tileNativePipe.tsVersion : 0}
                   isAnimating={isAnimatingNow}
                   transitionDuration={animTransitionMs}
+                  genRadiusMult={tile.genRadiusMult ?? genRadiusMult}
+                  txWidthMult={tile.txWidthMult ?? txWidthMult}
+                  layerStyles={tile.layerStyles || null}
                   genFc={pairRes.genFc}
                   genValues={pairRes.genValues}
                   genVersion={pairRes.genVersion}
@@ -1966,10 +1997,67 @@ export default function CompareWorkspace({
           tile={effectiveTiles.find((t) => t.tile_id === tileConfigAnchor?.tileId) || null}
           slots={slots}
           sharedCamera={camera}
+          workspaceGenRadiusMult={genRadiusMult}
+          workspaceTxWidthMult={txWidthMult}
           canRemove={effectiveTiles.length > 1}
           onUpdateTile={handleUpdateTile}
           onSplitTile={handleSplitTile}
           onRemoveTile={handleRemoveTile}
+          onStyleTileInEditor={
+            onStartTileStyling
+              ? (tileObj, slotObj) => {
+                  onStartTileStyling({
+                    tileId: tileObj.tile_id,
+                    tile: tileObj,
+                    slot: slotObj,
+                    camera: tileObj.cameraLink === "independent" && tileObj.camera ? tileObj.camera : camera,
+                    baseLayer: tileObj.baseLayer || baseLayer,
+                  });
+                }
+              : null
+          }
+          onImportPerspective={(tileId, persp) => {
+            const vs = persp?.view_state || {};
+            const proj = vs.scenario?.project;
+            const scen = vs.scenario?.scenario;
+            let targetSlotIdForTile = null;
+            if (proj && scen) {
+              const existing = slots.find((s) => s.project === proj && s.scenario === scen);
+              if (existing) {
+                targetSlotIdForTile = existing.slot_id;
+              } else {
+                const newId = `slot-${Date.now().toString(36)}`;
+                targetSlotIdForTile = newId;
+                setSlots((prev) => [
+                  ...prev,
+                  {
+                    slot_id: newId,
+                    project: proj,
+                    scenario: scen,
+                    label: scen,
+                    window_preset: "full",
+                    start_ts: null,
+                    end_ts: null,
+                  },
+                ]);
+              }
+            }
+            const patch = {
+              title: persp?.name || "",
+              renderMode: "raw",
+              baseLayer: vs.basemap || null,
+              layerStyles:
+                vs.layers?.localStyle && Object.keys(vs.layers.localStyle).length > 0
+                  ? vs.layers.localStyle
+                  : null,
+              sourcePerspectiveId: persp?.id ?? null,
+              ...(targetSlotIdForTile ? { slot_id: targetSlotIdForTile } : {}),
+              ...(vs.camera && Number.isFinite(vs.camera.longitude)
+                ? { cameraLink: "independent", camera: vs.camera }
+                : {}),
+            };
+            handleUpdateTile(tileId, patch);
+          }}
         />
 
         {/* Scorecard Drawer Overlay */}

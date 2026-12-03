@@ -81,6 +81,10 @@ export default function CompareTopBar({
   onToggleTransmission,
   txMetric,
   onTxMetricChange,
+  genRadiusMult = 1,
+  onGenRadiusMultChange,
+  txWidthMult = 1,
+  onTxWidthMultChange,
   scorecardOpen,
   onToggleScorecard,
   onFitBounds,
@@ -365,6 +369,26 @@ export default function CompareTopBar({
               </Select>
             </FormControl>
           )}
+          {showGenerators && onGenRadiusMultChange && (
+            <Tooltip title="Generator radius scale (all tiles; per-tile overrides in ⚙ Configure Tile)">
+              <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, minWidth: 104 }}>
+                <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: "nowrap", fontSize: "0.68rem" }}>
+                  ⌀ {Number(genRadiusMult).toFixed(1)}×
+                </Typography>
+                <Slider
+                  size="small"
+                  min={0.25}
+                  max={6}
+                  step={0.05}
+                  value={Number(genRadiusMult) || 1}
+                  onChange={(_, v) => onGenRadiusMultChange(Number(v))}
+                  onDoubleClick={() => onGenRadiusMultChange(1)}
+                  sx={{ width: 60 }}
+                  aria-label="Generator radius scale"
+                />
+              </Box>
+            </Tooltip>
+          )}
 
           <Chip
             size="small"
@@ -388,6 +412,26 @@ export default function CompareTopBar({
                 ))}
               </Select>
             </FormControl>
+          )}
+          {showTransmission && onTxWidthMultChange && (
+            <Tooltip title="Transmission line width scale (all tiles; per-tile overrides in ⚙ Configure Tile)">
+              <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, minWidth: 104 }}>
+                <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: "nowrap", fontSize: "0.68rem" }}>
+                  ═ {Number(txWidthMult).toFixed(1)}×
+                </Typography>
+                <Slider
+                  size="small"
+                  min={0.25}
+                  max={6}
+                  step={0.05}
+                  value={Number(txWidthMult) || 1}
+                  onChange={(_, v) => onTxWidthMultChange(Number(v))}
+                  onDoubleClick={() => onTxWidthMultChange(1)}
+                  sx={{ width: 60 }}
+                  aria-label="Transmission width scale"
+                />
+              </Box>
+            </Tooltip>
           )}
         </Box>
 

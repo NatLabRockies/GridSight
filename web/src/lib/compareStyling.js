@@ -520,6 +520,18 @@ export function normalizeTileConfig(raw, fallbackSlotId = null, idx = 0) {
           pitch: Number(raw.camera.pitch || 0),
         }
       : null;
+  const genRadiusMult =
+    raw?.genRadiusMult != null && Number.isFinite(Number(raw.genRadiusMult))
+      ? Math.max(0.1, Math.min(10, Number(raw.genRadiusMult)))
+      : null;
+  const txWidthMult =
+    raw?.txWidthMult != null && Number.isFinite(Number(raw.txWidthMult))
+      ? Math.max(0.1, Math.min(10, Number(raw.txWidthMult)))
+      : null;
+  const layerStyles =
+    raw?.layerStyles && typeof raw.layerStyles === "object"
+      ? JSON.parse(JSON.stringify(raw.layerStyles))
+      : null;
   return {
     tile_id: tileId,
     title: raw?.title ? String(raw.title) : "",
@@ -533,6 +545,10 @@ export function normalizeTileConfig(raw, fallbackSlotId = null, idx = 0) {
     genMetric: raw?.genMetric || null,
     txMetric: raw?.txMetric || null,
     deltaFlavor: raw?.deltaFlavor || null,
+    genRadiusMult,
+    txWidthMult,
+    layerStyles,
+    sourcePerspectiveId: raw?.sourcePerspectiveId ?? null,
   };
 }
 
@@ -586,6 +602,8 @@ export function serializeCompareConfig(cfg) {
     txMetric: cfg.txMetric || "loading_pct",
     showGenerators: cfg.showGenerators !== false,
     showTransmission: cfg.showTransmission !== false,
+    genRadiusMult: Number.isFinite(Number(cfg.genRadiusMult)) && Number(cfg.genRadiusMult) > 0 ? Number(cfg.genRadiusMult) : 1,
+    txWidthMult: Number.isFinite(Number(cfg.txWidthMult)) && Number(cfg.txWidthMult) > 0 ? Number(cfg.txWidthMult) : 1,
     baselineSlotId: cfg.baselineSlotId || null,
     targetSlotId: cfg.targetSlotId || null,
     paneModes: cfg.paneModes ? { ...cfg.paneModes } : {},

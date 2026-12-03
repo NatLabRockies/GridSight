@@ -1,22 +1,27 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import {
   Box,
   Button,
+  Chip,
   Divider,
   FormControl,
   InputLabel,
   MenuItem,
   Popover,
   Select,
+  Slider,
   Stack,
   TextField,
   ToggleButton,
   ToggleButtonGroup,
   Typography,
 } from "@mui/material";
+import BookmarkAddIcon from "@mui/icons-material/BookmarkAdd";
+import BrushIcon from "@mui/icons-material/Brush";
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
 import SplitscreenIcon from "@mui/icons-material/Splitscreen";
 import ViewColumnIcon from "@mui/icons-material/ViewColumn";
+import { apiFetch } from "../../lib/apiFetch.js";
 import { BASEMAPS } from "../../lib/basemaps.js";
 import {
   DELTA_FLAVORS,
@@ -42,14 +47,92 @@ export default function CompareTileConfigPopover({
   tile,
   slots,
   sharedCamera,
+  workspaceGenRadiusMult = 1,
+  workspaceTxWidthMult = 1,
   canRemove,
   onUpdateTile,
   onSplitTile,
   onRemoveTile,
+  onStyleTileInEditor,
+  onImportPerspective,
 }) {
+  const [perspectives, setPerspectives] = useState([]);
+  const [savingPersp, setSavingPersp] = useState(false);
+  const [savedPerspLabel, setSavedPerspLabel] = useState(null);
+
+  const open = Boolean(anchorEl);
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    setSavedPerspLabel(null);
+    apiFetch("/api/perspectives", { name: "listPerspectivesForTile" })
+      .then((res) => {
+        if (cancelled) return;
+        const list = Array.isArray(res) ? res : res?.perspectives || [];
+        // Keep single-scenario perspectives (exclude multi-tile compare chapters)
+        const single = list.filter((p) => {
+          const vs = p?.view_state || {};
+          return !vs.compare?.active && vs.scenario?.project && vs.scenario?.scenario;
+        });
+        setPerspectives(single);
+      })
+      .catch(() => {
+        if (!cancelled) setPerspectives([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
+
   if (!tile) return null;
 
   const cam = tile.camera || sharedCamera || { longitude: -119.5, latitude: 37.2, zoom: 5.4 };
+  const tileSlot = (slots || []).find((s) => s.slot_id === tile.slot_id) || (slots || [])[0] || null;
+  const effGenMult = tile.genRadiusMult ?? workspaceGenRadiusMult ?? 1;
+  const effTxMult = tile.txWidthMult ?? workspaceTxWidthMult ?? 1;
+  const hasCustomStyles = Boolean(tile.layerStyles && Object.keys(tile.layerStyles).length > 0);
+
+  const handleSaveAsPerspective = async () => {
+    if (!tileSlot?.project || !tileSlot?.scenario || savingPersp) return;
+    setSavingPersp(true);
+    try {
+      const name = (tile.title || `${tileSlot.label || tileSlot.scenario} Tile`).trim();
+      const viewState = {
+        version: 1,
+        scenario: { project: tileSlot.project, scenario: tileSlot.scenario },
+        basemap: tile.baseLayer || null,
+        camera: {
+          longitude: Number(cam.longitude),
+          latitude: Number(cam.latitude),
+          zoom: Number(cam.zoom),
+          bearing: Number(cam.bearing || 0),
+          pitch: Number(cam.pitch || 0),
+        },
+        layers: {
+          localStyle: tile.layerStyles || {},
+          visibility: {},
+        },
+      };
+      const created = await apiFetch("/api/perspectives", {
+        method: "POST",
+        name: "saveTileAsPerspective",
+        body: {
+          name,
+          description: `Saved from Compare tile (${tileSlot.project} / ${tileSlot.scenario})`,
+          view_state: viewState,
+        },
+      });
+      if (created?.id) {
+        onUpdateTile(tile.tile_id, { sourcePerspectiveId: created.id });
+        setPerspectives((prev) => [created, ...prev.filter((p) => p.id !== created.id)]);
+      }
+      setSavedPerspLabel("Saved!");
+    } catch {
+      setSavedPerspLabel("Save failed");
+    } finally {
+      setSavingPersp(false);
+    }
+  };
 
   const patchCamera = (field, raw) => {
     const num = Number(raw);
@@ -70,7 +153,9 @@ export default function CompareTileConfigPopover({
       slotProps={{
         paper: {
           sx: {
-            width: 315,
+            width: 330,
+            maxHeight: "82vh",
+            overflowY: "auto",
             p: 1.5,
             borderRadius: 1.5,
             border: "1px solid",
@@ -284,6 +369,139 @@ export default function CompareTileConfigPopover({
             ))}
           </Select>
         </FormControl>
+
+        <Divider />
+
+        {/* Per-tile Size Scaling & Single-Scenario Style Editor */}
+        <Box>
+          <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+            <Typography variant="caption" color="text.secondary">
+              Generator radius ({Number(effGenMult).toFixed(2)}×{tile.genRadiusMult == null ? " inherited" : ""})
+            </Typography>
+            {tile.genRadiusMult != null && (
+              <Button
+                size="small"
+                onClick={() => onUpdateTile(tile.tile_id, { genRadiusMult: null })}
+                sx={{ minWidth: 0, p: 0, fontSize: "0.66rem", textTransform: "none" }}
+              >
+                Reset
+              </Button>
+            )}
+          </Box>
+          <Slider
+            size="small"
+            min={0.25}
+            max={6}
+            step={0.05}
+            value={Number(effGenMult) || 1}
+            onChange={(_, v) => onUpdateTile(tile.tile_id, { genRadiusMult: Number(v) })}
+            sx={{ py: 0.5 }}
+          />
+
+          <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", mt: 0.25 }}>
+            <Typography variant="caption" color="text.secondary">
+              Line width ({Number(effTxMult).toFixed(2)}×{tile.txWidthMult == null ? " inherited" : ""})
+            </Typography>
+            {tile.txWidthMult != null && (
+              <Button
+                size="small"
+                onClick={() => onUpdateTile(tile.tile_id, { txWidthMult: null })}
+                sx={{ minWidth: 0, p: 0, fontSize: "0.66rem", textTransform: "none" }}
+              >
+                Reset
+              </Button>
+            )}
+          </Box>
+          <Slider
+            size="small"
+            min={0.25}
+            max={6}
+            step={0.05}
+            value={Number(effTxMult) || 1}
+            onChange={(_, v) => onUpdateTile(tile.tile_id, { txWidthMult: Number(v) })}
+            sx={{ py: 0.5 }}
+          />
+        </Box>
+
+        {onStyleTileInEditor && tileSlot && (
+          <Stack spacing={0.65}>
+            <Button
+              size="small"
+              variant="contained"
+              startIcon={<BrushIcon fontSize="small" />}
+              onClick={() => {
+                onStyleTileInEditor(tile, tileSlot);
+                onClose();
+              }}
+              sx={{ textTransform: "none", fontSize: "0.75rem" }}
+            >
+              Style Scenario in Map Editor
+            </Button>
+            {hasCustomStyles && (
+              <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                <Chip
+                  size="small"
+                  label="Custom layer style applied"
+                  color="info"
+                  variant="outlined"
+                  sx={{ height: 20, fontSize: "0.66rem" }}
+                />
+                <Button
+                  size="small"
+                  color="warning"
+                  onClick={() => onUpdateTile(tile.tile_id, { layerStyles: null })}
+                  sx={{ minWidth: 0, py: 0, px: 0.5, fontSize: "0.66rem", textTransform: "none" }}
+                >
+                  Clear style
+                </Button>
+              </Box>
+            )}
+          </Stack>
+        )}
+
+        <Stack direction="row" spacing={0.75} alignItems="center">
+          {perspectives.length > 0 && onImportPerspective && (
+            <FormControl size="small" sx={{ flex: 1 }}>
+              <InputLabel>Load Perspective</InputLabel>
+              <Select
+                label="Load Perspective"
+                value={tile.sourcePerspectiveId || ""}
+                onChange={(e) => {
+                  const pid = Number(e.target.value);
+                  const found = perspectives.find((p) => p.id === pid);
+                  if (found) {
+                    onImportPerspective(tile.tile_id, found);
+                    onClose();
+                  }
+                }}
+              >
+                <MenuItem value="" sx={{ fontSize: "0.76rem" }}>
+                  Choose saved view…
+                </MenuItem>
+                {perspectives.map((p) => (
+                  <MenuItem key={p.id} value={p.id} sx={{ fontSize: "0.76rem" }}>
+                    {p.name}
+                  </MenuItem>
+                ))}
+              </Select>
+            </FormControl>
+          )}
+          <Button
+            size="small"
+            variant="outlined"
+            startIcon={<BookmarkAddIcon fontSize="small" />}
+            disabled={savingPersp || !tileSlot}
+            onClick={handleSaveAsPerspective}
+            sx={{
+              textTransform: "none",
+              fontSize: "0.7rem",
+              whiteSpace: "nowrap",
+              flex: perspectives.length > 0 ? undefined : 1,
+            }}
+          >
+            {savedPerspLabel || "Save Perspective"}
+          </Button>
+        </Stack>
 
         <Divider />
 

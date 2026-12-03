@@ -20,6 +20,8 @@ import {
   useTheme,
 } from "@mui/material/styles";
 import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
+import Paper from "@mui/material/Paper";
 import Typography from "@mui/material/Typography";
 import Drawer from "@mui/material/Drawer";
 import List from "@mui/material/List";
@@ -77,7 +79,8 @@ import {
   invalidateCachePrefix,
 } from "../lib/loaders.js";
 import { captureViewState, applyViewState } from "../lib/viewState.js";
-import { decodeCompareSlotParam } from "../lib/compareStyling.js";
+import { decodeCompareSlotParam, normalizeTileConfig } from "../lib/compareStyling.js";
+import { buildTileTreePreset, splitLeaf } from "../lib/compareTiling.js";
 import { TimeseriesBuffer } from "../lib/TimeseriesBuffer.js";
 import useChartDAG from "../lib/useChartDAG.js";
 import { useCategoryColors } from "../lib/categoryColors.jsx";
@@ -223,6 +226,8 @@ export function App() {
   const [compareMountKey, setCompareMountKey] = useState(0);
   const [compareStepIndex, setCompareStepIndex] = useState(null);
   const [compareStepRequest, setCompareStepRequest] = useState(null);
+  const [tileStylingSession, setTileStylingSession] = useState(null);
+  const appliedTileStyleRef = useRef(null);
   const compareOpenRef = useRef(false);
   compareOpenRef.current = compareOpen;
   const compareConfigRef = useRef(null);
@@ -1797,6 +1802,150 @@ export function App() {
     },
   };
 
+  // Single-scenario tile styling round-trip: load a tile's scenario into the
+  // main GridSight map with the Layers panel open so the user can style it
+  // freely, then capture all layer styles/visibility/basemap/camera back into
+  // the tile (or as a brand-new tile) for Compare & Stories.
+  const handleStartTileStyling = useCallback(({ tileId, tile, slot, camera: tileCam, baseLayer: tileBase }) => {
+    if (!slot?.project || !slot?.scenario) return;
+    appliedTileStyleRef.current = null;
+    setTileStylingSession({ tileId, tile, slot });
+    setCompareOpen(false);
+    updateScenarioState((prev) => ({
+      ...prev,
+      project: slot.project,
+      scenario: slot.scenario,
+    }));
+    if (tileBase) updateBaseLayer(basemapById(tileBase).id);
+    if (tileCam && Number.isFinite(tileCam.longitude) && Number.isFinite(tileCam.latitude)) {
+      setViewState((prev) => ({
+        ...prev,
+        longitude: Number(tileCam.longitude),
+        latitude: Number(tileCam.latitude),
+        zoom: Number.isFinite(tileCam.zoom) ? Number(tileCam.zoom) : prev.zoom,
+        bearing: Number(tileCam.bearing || 0),
+        pitch: Number(tileCam.pitch || 0),
+      }));
+    }
+    ui.setSidebarMode('full');
+    layout.setListItemOpen((prev) => ({ ...prev, layers: true }));
+  }, [ui, layout]);
+
+  useEffect(() => {
+    if (!tileStylingSession || compareOpen) return;
+    const existingStyles = tileStylingSession.tile?.layerStyles;
+    if (!existingStyles || !map.state.configs.length) return;
+    if (
+      scenarioState?.project !== tileStylingSession.slot?.project
+      || scenarioState?.scenario !== tileStylingSession.slot?.scenario
+    ) return;
+    const sessionKey = `${tileStylingSession.tileId}::${scenarioState.project}::${scenarioState.scenario}`;
+    if (appliedTileStyleRef.current === sessionKey) return;
+    appliedTileStyleRef.current = sessionKey;
+    for (const lc of map.state.configs) {
+      const ovr = existingStyles[String(lc.id)] || existingStyles[lc.deck_layer_type];
+      if (ovr && typeof ovr === 'object') {
+        map.patchLayerStyle(lc.id, ovr);
+      }
+    }
+  }, [tileStylingSession, compareOpen, map, scenarioState?.project, scenarioState?.scenario]);
+
+  const handleCommitTileStyling = useCallback((asNewTile = false) => {
+    if (!tileStylingSession) return;
+    const capturedLayerStyles = {};
+    let showGen = null;
+    let showTx = null;
+    for (const lc of map.state.configs) {
+      const st = map.state.localStyle[lc.id];
+      if (st && typeof st === 'object') {
+        const cleaned = JSON.parse(JSON.stringify(st));
+        delete cleaned.hoverCategory;
+        capturedLayerStyles[String(lc.id)] = cleaned;
+        if (lc.deck_layer_type) capturedLayerStyles[lc.deck_layer_type] = cleaned;
+      }
+      if (lc.deck_layer_type === 'GeneratorLayer' && lc.id in map.state.visibility) {
+        showGen = map.state.visibility[lc.id] !== false;
+      }
+      if (lc.deck_layer_type === 'TransmissionLayer' && lc.id in map.state.visibility) {
+        showTx = map.state.visibility[lc.id] !== false;
+      }
+    }
+
+    const capturedCamera = {
+      longitude: Number(viewState.longitude),
+      latitude: Number(viewState.latitude),
+      zoom: Number(viewState.zoom),
+      bearing: Number(viewState.bearing || 0),
+      pitch: Number(viewState.pitch || 0),
+    };
+
+    const prevCfg = compareConfigRef.current || {};
+    const prevSlots = Array.isArray(prevCfg.slots) ? prevCfg.slots : [];
+    const baseTiles =
+      Array.isArray(prevCfg.tiles) && prevCfg.tiles.length > 0
+        ? prevCfg.tiles.map((t, i) => normalizeTileConfig(t, t?.slot_id, i))
+        : prevSlots.map((s, i) => normalizeTileConfig({ tile_id: s.slot_id, slot_id: s.slot_id }, s.slot_id, i));
+
+    let nextTiles;
+    let nextTree = prevCfg.tileTree || null;
+    if (asNewTile) {
+      const newTileId = `tile-${Date.now().toString(36)}`;
+      const srcTile = tileStylingSession.tile || {};
+      const newTile = normalizeTileConfig(
+        {
+          ...srcTile,
+          tile_id: newTileId,
+          title: srcTile.title ? `${srcTile.title} (Styled)` : `${tileStylingSession.slot?.label || tileStylingSession.slot?.scenario} (Styled)`,
+          slot_id: tileStylingSession.slot?.slot_id || srcTile.slot_id,
+          renderMode: 'raw',
+          cameraLink: 'independent',
+          camera: capturedCamera,
+          baseLayer: BaseLayer,
+          showGenerators: showGen,
+          showTransmission: showTx,
+          genRadiusMult: null,
+          txWidthMult: null,
+          layerStyles: capturedLayerStyles,
+        },
+        tileStylingSession.slot?.slot_id,
+        baseTiles.length,
+      );
+      nextTiles = [...baseTiles, newTile];
+      const baseTree = nextTree || buildTileTreePreset(baseTiles.map((t) => t.tile_id), prevCfg.gridPreset || 'even');
+      nextTree = splitLeaf(baseTree, tileStylingSession.tileId, newTileId, 'row');
+    } else {
+      nextTiles = baseTiles.map((t) =>
+        t.tile_id === tileStylingSession.tileId
+          ? normalizeTileConfig(
+              {
+                ...t,
+                renderMode: 'raw',
+                cameraLink: 'independent',
+                camera: capturedCamera,
+                baseLayer: BaseLayer,
+                showGenerators: showGen,
+                showTransmission: showTx,
+                genRadiusMult: null,
+                txWidthMult: null,
+                layerStyles: capturedLayerStyles,
+              },
+              t.slot_id,
+            )
+          : t,
+      );
+    }
+
+    setCompareConfig({
+      ...prevCfg,
+      layoutMode: 'grid',
+      tiles: nextTiles,
+      tileTree: nextTree,
+    });
+    setCompareMountKey((k) => k + 1);
+    setTileStylingSession(null);
+    setCompareOpen(true);
+  }, [tileStylingSession, map.state.configs, map.state.localStyle, map.state.visibility, viewState, BaseLayer]);
+
   // ── Render ────────────────────────────────────────────────────────────────
   // The `?view=chartTray` path used to live here as an early-return branch
   // that still paid the cost of initializing the full App (deck.gl, layer
@@ -2127,6 +2276,65 @@ export function App() {
         />
       </MapView>
       <ViewportDebugHUD mapRef={mapRef} />
+      {tileStylingSession && !compareOpen && (
+        <Paper
+          elevation={8}
+          sx={{
+            position: "fixed",
+            top: 12,
+            left: "50%",
+            transform: "translateX(-50%)",
+            zIndex: 1450,
+            px: 1.75,
+            py: 0.9,
+            display: "flex",
+            alignItems: "center",
+            gap: 1.25,
+            borderRadius: 1.5,
+            border: "1px solid",
+            borderColor: "primary.main",
+            bgcolor: theme.custom?.panel?.bgcolor || "background.paper",
+            color: theme.custom?.panel?.color || "text.primary",
+            backdropFilter: theme.custom?.panel?.backdropFilter || "blur(12px)",
+          }}
+        >
+          <Box>
+            <Typography variant="caption" sx={{ fontWeight: 700, display: "block" }}>
+              Styling Tile: {tileStylingSession.tile?.title || tileStylingSession.slot?.label || tileStylingSession.slot?.scenario}
+            </Typography>
+            <Typography variant="caption" sx={{ color: "text.secondary", fontSize: "0.7rem" }}>
+              Adjust layers, colors, radius & line width in the Layers panel, then save back to Compare.
+            </Typography>
+          </Box>
+          <Button
+            size="small"
+            variant="contained"
+            onClick={() => handleCommitTileStyling(false)}
+            sx={{ textTransform: "none", whiteSpace: "nowrap" }}
+          >
+            Save to Tile & Return
+          </Button>
+          <Button
+            size="small"
+            variant="outlined"
+            onClick={() => handleCommitTileStyling(true)}
+            sx={{ textTransform: "none", whiteSpace: "nowrap" }}
+          >
+            Save as New Tile
+          </Button>
+          <Button
+            size="small"
+            color="inherit"
+            onClick={() => {
+              setTileStylingSession(null);
+              setCompareOpen(true);
+            }}
+            sx={{ textTransform: "none" }}
+          >
+            Cancel
+          </Button>
+        </Paper>
+      )}
       {compareOpen && (
         <Suspense fallback={null}>
           <CompareWorkspace
@@ -2137,6 +2345,7 @@ export function App() {
             onConfigChange={setCompareConfig}
             onExit={() => setCompareOpen(false)}
             onOpenEntityChart={(payload) => openCompareEntityChart(payload)}
+            onStartTileStyling={handleStartTileStyling}
             externalStepRequest={compareStepRequest}
             onStepReport={setCompareStepIndex}
             clockState={clockState}

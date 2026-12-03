@@ -155,22 +155,54 @@ function resolveLayerLocalStyle(layer) {
   };
 }
 
-function adaptStyleForMetric(layerType, baseStyle, genMetric) {
-  if (layerType !== "GeneratorLayer" || !genMetric || genMetric === "generation") {
-    return baseStyle;
+function adaptStyleForTile(layerConfig, baseStyle, { genMetric, genRadiusMult, txWidthMult, layerStyles } = {}) {
+  const layerType = layerConfig?.deck_layer_type;
+  // Merge saved single-scenario style overrides (captured from the main Map
+  // Editor or a saved Perspective) matched by layer id or deck_layer_type.
+  const customOverride =
+    (layerStyles && (layerStyles[String(layerConfig?.id)] || layerStyles[layerType])) || null;
+  let style = customOverride ? { ...baseStyle, ...customOverride } : baseStyle;
+
+  if (layerType === "GeneratorLayer") {
+    if (genMetric === "curtailment") {
+      style = { ...style, curtailmentVisible: true };
+    } else if (genMetric === "availability") {
+      style = {
+        ...style,
+        generationVisible: false,
+        capacityVisible: true,
+        curtailmentVisible: false,
+      };
+    }
+    const rMult = Number(genRadiusMult);
+    if (Number.isFinite(rMult) && rMult > 0 && Math.abs(rMult - 1) > 1e-3) {
+      const baseR = Number(style.radiusScale ?? 1);
+      const baseMax = Number(style.radiusMaxPixels ?? 100);
+      style = {
+        ...style,
+        radiusScale: baseR * rMult,
+        radiusMaxPixels: Math.max(baseMax, Math.round(baseMax * rMult)),
+      };
+    }
+  } else if (layerType === "TransmissionLayer") {
+    const wMult = Number(txWidthMult);
+    if (Number.isFinite(wMult) && wMult > 0 && Math.abs(wMult - 1) > 1e-3) {
+      const rawBase = Number(style.lineWidthScale ?? 1);
+      // Bulk datasets sometimes ship a tiny default lineWidthScale (e.g. 0.012)
+      // that pins lines to lineWidthMinPixels (1px); use a sensible floor when
+      // the user explicitly scales line width up so the slider visibly responds.
+      const effBase = rawBase > 0 && rawBase < 0.25 && wMult > 1 ? 0.45 : rawBase || 1;
+      const baseMin = Number(style.lineWidthMinPixels ?? 1);
+      const baseMax = Number(style.lineWidthMaxPixels ?? 14);
+      style = {
+        ...style,
+        lineWidthScale: effBase * wMult,
+        lineWidthMinPixels: Math.max(0.5, baseMin * Math.min(wMult, 2.5)),
+        lineWidthMaxPixels: Math.max(baseMax, Math.round(baseMax * wMult)),
+      };
+    }
   }
-  if (genMetric === "curtailment") {
-    return { ...baseStyle, curtailmentVisible: true };
-  }
-  if (genMetric === "availability") {
-    return {
-      ...baseStyle,
-      generationVisible: false,
-      capacityVisible: true,
-      curtailmentVisible: false,
-    };
-  }
-  return baseStyle;
+  return style;
 }
 
 /**
@@ -476,9 +508,13 @@ export class ScenarioRenderPipeline {
    * (Web Worker precompute + WebGL2 rgba32float GPU Styles Texture).
    */
   buildDeckLayers({
+    tileId = null,
     showGenerators = true,
     showTransmission = true,
     genMetric = "generation",
+    genRadiusMult = 1,
+    txWidthMult = 1,
+    layerStyles = null,
     transitionDuration = 0,
     isAnimating = false,
     useWorkerPrecompute = true,
@@ -502,23 +538,43 @@ export class ScenarioRenderPipeline {
       const geoData = this.geoByLayer.get(lc.id);
       if (!geoData) continue;
 
+      const hasCustomOverride = Boolean(
+        layerStyles && (layerStyles[String(lc.id)] || layerStyles[lc.deck_layer_type]),
+      );
+      const hasScaleOverride =
+        (lc.deck_layer_type === "GeneratorLayer" &&
+          genRadiusMult != null &&
+          Math.abs(Number(genRadiusMult) - 1) > 1e-3) ||
+        (lc.deck_layer_type === "TransmissionLayer" &&
+          txWidthMult != null &&
+          Math.abs(Number(txWidthMult) - 1) > 1e-3);
       const metricKey =
         lc.deck_layer_type === "GeneratorLayer" && genMetric && genMetric !== "generation"
           ? genMetric
           : "default";
-      const scopeKey = `${lc.id}::${metricKey}`;
+      // Tiles with default styling share ONE worker entry; tiles with custom
+      // per-tile style/scale overrides isolate by tileId so they never fight
+      // over STYLE_CHANGED on a shared worker.
+      const customKey =
+        (hasCustomOverride || hasScaleOverride) && tileId ? `tile:${tileId}` : metricKey;
+      const scopeKey = `${lc.id}::${customKey}`;
       let scopedConfig = this._scopedConfigs.get(scopeKey);
       if (!scopedConfig) {
         const scopedId =
-          metricKey === "default"
+          customKey === "default"
             ? `${this.instanceKey}::${lc.id}`
-            : `${this.instanceKey}::${lc.id}::${metricKey}`;
+            : `${this.instanceKey}::${lc.id}::${customKey}`;
         scopedConfig = { ...lc, id: scopedId };
         this._scopedConfigs.set(scopeKey, scopedConfig);
       }
       this._workerLayerIds.add(`generic-${scopedConfig.id}`);
       const baseStyle = this.localStyles.get(lc.id) || {};
-      const effectiveStyle = adaptStyleForMetric(lc.deck_layer_type, baseStyle, genMetric);
+      const effectiveStyle = adaptStyleForTile(lc, baseStyle, {
+        genMetric,
+        genRadiusMult,
+        txWidthMult,
+        layerStyles,
+      });
 
       const roleMap = this.buffersByLayer.get(lc.id);
       const tsBufs = {};

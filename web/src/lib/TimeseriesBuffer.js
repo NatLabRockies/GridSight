@@ -218,9 +218,24 @@ export class TimeseriesBuffer {
     const clamped = Math.max(0, Math.min(this.totalRows - 1, globalIndex));
     const { date, row } = this._globalIndexToDateRow(clamped);
     const table = this.buffer.get(date);
-    if (!table) return date;
-    const vector = table.getChild(this.timestampCol);
-    if (!vector) return date;
+    if (!table) {
+      const resSec = Number(this.resolutionSeconds) > 0 ? Number(this.resolutionSeconds) : 3600;
+      const totalSec = row * resSec;
+      const hh = String(Math.floor(totalSec / 3600) % 24).padStart(2, "0");
+      const mm = String(Math.floor((totalSec % 3600) / 60)).padStart(2, "0");
+      return `${date} ${hh}:${mm}`;
+    }
+    const vector =
+      table.getChild(this.timestampCol) ||
+      table.getChild("datetime") ||
+      table.getChild("timestamp");
+    if (!vector) {
+      const resSec = Number(this.resolutionSeconds) > 0 ? Number(this.resolutionSeconds) : 3600;
+      const totalSec = row * resSec;
+      const hh = String(Math.floor(totalSec / 3600) % 24).padStart(2, "0");
+      const mm = String(Math.floor((totalSec % 3600) / 60)).padStart(2, "0");
+      return `${date} ${hh}:${mm}`;
+    }
     const val = vector.get(row);
     if (val == null) return date;
     // Arrow may return a Date object or a bigint (timestamp nanos); coerce to ISO string.

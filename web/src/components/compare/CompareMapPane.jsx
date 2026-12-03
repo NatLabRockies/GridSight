@@ -173,6 +173,9 @@ export default function CompareMapPane({
   txMetric = "loading_pct",
   txUnit = null,
   transitionDuration = 0,
+  genRadiusMult = null,
+  txWidthMult = null,
+  layerStyles = null,
   renderMode = "delta", // "delta" | "raw_a" | "raw_b"
   deltaFlavor = "alpha_emphasis",
   alphaFloor = 28,
@@ -284,16 +287,22 @@ export default function CompareMapPane({
   const layers = useMemo(() => {
     const out = [];
     const dur = transitionDuration > 0 ? transitionDuration : 0;
+    const rMult = Number.isFinite(Number(genRadiusMult)) && Number(genRadiusMult) > 0 ? Number(genRadiusMult) : 1;
+    const wMult = Number.isFinite(Number(txWidthMult)) && Number(txWidthMult) > 0 ? Number(txWidthMult) : 1;
 
     if (nativePipeline && nativePipeline.ready) {
       const nativeLayers = nativePipeline.buildDeckLayers({
+        tileId: paneId,
         showGenerators,
         showTransmission,
         genMetric,
+        genRadiusMult: rMult,
+        txWidthMult: wMult,
+        layerStyles,
         transitionDuration: dur,
         isAnimating,
         useWorkerPrecompute: true,
-        useGpuTimeseries: true,
+        useGpuTimeseries: false,
         onHover: (info) => {
           if (info?.object) {
             const lk = info.layerKind || "generators";
@@ -355,8 +364,9 @@ export default function CompareMapPane({
           autoHighlight: true,
           highlightColor: [255, 255, 255, 200],
           widthUnits: "pixels",
+          widthScale: wMult,
           widthMinPixels: 1,
-          widthMaxPixels: 8,
+          widthMaxPixels: Math.max(8, Math.round(8 * wMult)),
           capRounded: true,
           jointRounded: true,
           parameters: NO_DEPTH,
@@ -433,6 +443,7 @@ export default function CompareMapPane({
           stroked: true,
           filled: true,
           radiusUnits: "pixels",
+          radiusScale: rMult,
           lineWidthUnits: "pixels",
           parameters: NO_DEPTH,
           getPosition: (d) => d.position,
@@ -554,6 +565,9 @@ export default function CompareMapPane({
     genMetric,
     genUnit,
     transitionDuration,
+    genRadiusMult,
+    txWidthMult,
+    layerStyles,
     isRaw,
     rawField,
     deltaFlavor,
