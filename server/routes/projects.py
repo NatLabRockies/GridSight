@@ -2,10 +2,12 @@
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 import db
 from lib.auth import require_api_key
+from lib.project_context import PROJECT_CONTEXT_MANAGER
 from lib.responses import make_response
 from lib.state import storage
 from models.orm import Project, Scenario
@@ -123,3 +125,93 @@ async def deleteProjectAlias(alias_id: int, session: Session = Depends(db.get_db
     except Exception as e:
         session.rollback()
         return make_response(str(e), status=500)
+
+
+# ---------------------------------------------------------------------------
+# Project-scoped agent context (project_context/)
+# ---------------------------------------------------------------------------
+
+
+class LinkWorkspaceBody(BaseModel):
+    path: str
+
+
+class ContextFileBody(BaseModel):
+    category: str                  # "brief" | "scripts" | "sql" | "skills"
+    filename: str = "PROJECT.md"
+    content: str = ""
+
+
+@router.get("/api/projects/{project}/context")
+async def getProjectContext(
+    project: str,
+    include_memory: bool = True,
+    _=Depends(require_api_key),
+):
+    try:
+        return make_response(
+            PROJECT_CONTEXT_MANAGER.get_project_context(
+                project, include_memory=include_memory
+            )
+        )
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@router.post("/api/projects/{project}/context/link")
+async def linkProjectWorkspace(
+    project: str,
+    body: LinkWorkspaceBody,
+    _=Depends(require_api_key),
+):
+    try:
+        return make_response(
+            PROJECT_CONTEXT_MANAGER.link_project_workspace(project, body.path)
+        )
+    except FileNotFoundError as e:
+        raise HTTPException(404, str(e))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@router.delete("/api/projects/{project}/context/link")
+async def unlinkProjectWorkspace(project: str, _=Depends(require_api_key)):
+    try:
+        return make_response(
+            PROJECT_CONTEXT_MANAGER.unlink_project_workspace(project)
+        )
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@router.get("/api/projects/{project}/context/file")
+async def readProjectContextFile(
+    project: str,
+    category: str = "brief",
+    filename: str = "PROJECT.md",
+    _=Depends(require_api_key),
+):
+    try:
+        return make_response(
+            PROJECT_CONTEXT_MANAGER.read_context_file(project, category, filename)
+        )
+    except FileNotFoundError as e:
+        raise HTTPException(404, str(e))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@router.put("/api/projects/{project}/context/file")
+async def writeProjectContextFile(
+    project: str,
+    body: ContextFileBody,
+    _=Depends(require_api_key),
+):
+    try:
+        return make_response(
+            PROJECT_CONTEXT_MANAGER.write_context_file(
+                project, body.category, body.filename, body.content
+            )
+        )
+    except ValueError as e:
+        raise HTTPException(400, str(e))

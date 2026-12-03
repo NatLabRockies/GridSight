@@ -143,6 +143,69 @@ class ExtensionRegistry:
     def list_manifests(self) -> list[ExtensionManifest]:
         return list(self._manifests.values())
 
+    def list_domains(self) -> dict[str, Any]:
+        """Group loaded extensions by composable domain and overlay scope."""
+        domains: dict[str, dict[str, Any]] = {}
+        overlays: list[dict[str, Any]] = []
+        standalone: list[dict[str, Any]] = []
+
+        for m in self._manifests.values():
+            summary = {
+                "name": m.name,
+                "display_name": m.display_name,
+                "version": m.version,
+                "capabilities": [c.value for c in m.capabilities],
+                "domain": getattr(m, "domain", None),
+                "contributes_to_domain": getattr(m, "contributes_to_domain", None),
+                "scope": getattr(m, "scope", "project") or "project",
+            }
+            if summary["scope"] == "overlay":
+                overlays.append(summary)
+                continue
+            dom = summary["domain"] or summary["contributes_to_domain"]
+            if dom:
+                entry = domains.setdefault(
+                    dom, {"domain": dom, "base": None, "contributors": []}
+                )
+                if summary["domain"] == dom:
+                    entry["base"] = summary
+                else:
+                    entry["contributors"].append(summary)
+            else:
+                standalone.append(summary)
+
+        return {
+            "domains": list(domains.values()),
+            "overlays": overlays,
+            "standalone": standalone,
+        }
+
+    def list_ui_panels(
+        self, project: str | None = None, scenario: str | None = None
+    ) -> list[dict[str, Any]]:
+        """Collect all declared ``Capability.UI_PANELS`` specs across loaded extensions."""
+        from dataclasses import asdict
+        from gridsight.extensions import Capability
+
+        panels: list[dict[str, Any]] = []
+        for name, ext in self._extensions.items():
+            m = self._manifests.get(name)
+            if not m or Capability.UI_PANELS not in m.capabilities:
+                continue
+            try:
+                specs = ext.list_ui_panels(project=project, scenario=scenario)
+            except Exception:
+                logger.exception("list_ui_panels failed for extension %s", name)
+                continue
+            for spec in specs:
+                d = asdict(spec)
+                d["extension"] = name
+                d["domain"] = getattr(m, "domain", None) or getattr(
+                    m, "contributes_to_domain", None
+                )
+                panels.append(d)
+        return panels
+
     def items(self) -> Iterator[tuple[str, GridSightExtensionBase]]:
         yield from self._extensions.items()
 

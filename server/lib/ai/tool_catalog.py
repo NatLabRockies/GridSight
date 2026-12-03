@@ -442,6 +442,28 @@ TOOL_DEFINITIONS = [
     {
         "type": "function",
         "function": {
+            "name": "list_extension_domains",
+            "description": "List loaded extensions grouped by composable domain (base + contributors) and overlay scope.",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_ui_panels",
+            "description": "List sandboxed UI panels/widgets declared by extensions (Capability.UI_PANELS).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "project": {"type": "string", "description": "Optional project filter."},
+                    "scenario": {"type": "string", "description": "Optional scenario filter."},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "list_extension_tools",
             "description": "List domain-specific tools declared by extensions (Capability.TOOLS).",
             "parameters": {
@@ -1016,6 +1038,10 @@ TOOL_DEFINITIONS = [
                         "items": {"type": "string"},
                         "description": "Tags for searchability (e.g. ['demand', 'county', 'timeseries'])",
                     },
+                    "project": {
+                        "type": "string",
+                        "description": "Optional project slug; partitions memory strictly inside that project's project_context/memory.json.",
+                    },
                 },
                 "required": ["name", "description", "memory_type", "content"],
             },
@@ -1027,7 +1053,7 @@ TOOL_DEFINITIONS = [
             "name": "search_memory",
             "description": (
                 "Search AI memory for previously saved artifacts (charts, queries, insights). "
-                "Use this before creating something new — check if a similar artifact already exists."
+                "When project is set (or an active project is mounted), searches ONLY that project's isolated memory."
             ),
             "parameters": {
                 "type": "object",
@@ -1041,12 +1067,81 @@ TOOL_DEFINITIONS = [
                         "enum": ["chart", "query", "insight", "perspective_ref", "story_ref"],
                         "description": "Optional filter by memory type",
                     },
+                    "project": {
+                        "type": "string",
+                        "description": "Optional project slug to strictly isolate search to that project.",
+                    },
                     "limit": {
                         "type": "integer",
                         "description": "Maximum results to return (default 10)",
                     },
                 },
                 "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_project_context",
+            "description": (
+                "Inspect a project's isolated project_context/ workspace: PROJECT.md brief, "
+                "available scripts/, sql/, skills/ files, and project-scoped memories."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "project": {"type": "string", "description": "Project slug (defaults to active project)."},
+                    "include_memory": {"type": "boolean", "description": "Include project-scoped memories (default true)."},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "read_project_context_file",
+            "description": "Read a file from a project's isolated project_context/ directory (brief, scripts, sql, or skills).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "project": {"type": "string", "description": "Project slug (defaults to active project)."},
+                    "category": {"type": "string", "enum": ["brief", "scripts", "sql", "skills"]},
+                    "filename": {"type": "string", "description": "Basename inside category (e.g. 'PROJECT.md', 'clean_ami.py')."},
+                },
+                "required": ["category"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "write_project_context_file",
+            "description": "Write or update PROJECT.md or a file inside scripts/, sql/, or skills/ for a project.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "project": {"type": "string", "description": "Project slug (defaults to active project)."},
+                    "category": {"type": "string", "enum": ["brief", "scripts", "sql", "skills"]},
+                    "filename": {"type": "string", "description": "Basename inside category."},
+                    "content": {"type": "string", "description": "UTF-8 file contents."},
+                },
+                "required": ["category", "filename", "content"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "link_project_workspace",
+            "description": "Link a GridSight project slug to an external GitHub/GHE repo's project_context/ directory.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "project": {"type": "string", "description": "Project slug."},
+                    "path": {"type": "string", "description": "Absolute path to repo root or project_context/ directory."},
+                },
+                "required": ["project", "path"],
             },
         },
     },

@@ -437,7 +437,7 @@ export default function ChatPanel({
   open, onClose, chartDAG, webgpu = false,
   onInputControlChanged, onLayerStyleChanged, onLayerVisibilityChanged, onCrossLayerConfig,
   onApplyPerspective, onCreatePerspective, onApplyStory, onSwitchScenario, onHoverChart,
-  anchoredLayers, activeExtensions, pendingMessage, onPendingMessageConsumed,
+  anchoredLayers, activeExtensions, activeProject = null, pendingMessage, onPendingMessageConsumed,
   // Active story id — forwarded to the chat request so the backend injects the
   // story's guide + chapter descriptions + reuse hierarchy into the assistant's
   // context (see build_system_prompt).
@@ -633,6 +633,7 @@ export default function ChatPanel({
   requestScopeRef.current = {
     webgpuAvailable: webgpu,
     activeExtensions,
+    activeProject,
     activeStoryId,
     activePerspectiveId,
     visibleLayerIds,

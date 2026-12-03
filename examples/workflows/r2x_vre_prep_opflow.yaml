@@ -1,0 +1,68 @@
+name: r2x-vre-prep-opflow
+display_name: "R2X Pipe → OpFlow PCM Solve"
+domain: bulk
+category: opflow
+description: "3-stage Torc DAG controlled from GridSight: run r2x-profiles (CPU/network), pipe System + profiles to OpFlow, solve on GPU node, and register lossless dispatch + line_flow tables into gs_bulk.scenarios for GAT."
+target_project: "{{project}}"
+target_scenario: "{{scenario}}"
+output_dir: "{{work_dir}}/opflow_out"
+parameters:
+  - name: project
+    label: Project
+    type: string
+    required: true
+  - name: system_id
+    label: System ID
+    type: string
+    required: true
+  - name: system_uri
+    label: System URI (Infrasys DB or GeoParquet)
+    type: string
+    required: true
+  - name: system_dir
+    label: System Directory
+    type: string
+    required: true
+  - name: scenario
+    label: Scenario
+    type: string
+    required: true
+  - name: sites_csv
+    label: Sites CSV
+    type: string
+    required: true
+  - name: weather_year
+    label: Weather Year
+    type: integer
+    default: 2012
+  - name: timezone
+    label: Timezone
+    type: string
+    default: "America/Los_Angeles"
+  - name: r2x_profiles_bin
+    label: r2x-profiles CLI
+    type: string
+    default: "r2x-profiles"
+  - name: r2x_bin
+    label: R2X CLI
+    type: string
+    default: "r2x"
+  - name: opflow_bin
+    label: OpFlow CLI
+    type: string
+    default: "opflow"
+torc:
+  name: "r2x-opflow-{{project}}-{{scenario}}"
+  description: "End-to-end R2X VRE prep -> OpFlow PCM solve for {{project}}/{{scenario}}"
+  jobs:
+    - name: r2x_vre_profiles
+      command: "{{r2x_profiles_bin}} --sites {{sites_csv}} --weather-year {{weather_year}} --output-dir {{work_dir}}/ssc_out"
+    - name: r2x_pipe_to_opflow
+      depends_on: [r2x_vre_profiles]
+      command: "{{r2x_bin}} pipe --system {{system_uri}} --profiles {{work_dir}}/ssc_out --to opflow --output-dir {{work_dir}}/opflow_in"
+    - name: opflow_solve
+      depends_on: [r2x_pipe_to_opflow]
+      command: "{{opflow_bin}} solve --input-dir {{work_dir}}/opflow_in --output-dir {{work_dir}}/opflow_out"
+    - name: register_bulk_scenario
+      depends_on: [opflow_solve]
+      command: "PYTHONPATH={{server_dir}} {{gridsight_python}} -m lib.bulk_catalog register --data-dir {{data_dir}} --project {{project}} --system-id {{system_id}} --scenario {{scenario}} --system-dir {{system_dir}} --source-dir {{work_dir}}/opflow_out --stage solved --producer opflow --source-format opflow --system-uri {{system_uri}} --timezone {{timezone}}"

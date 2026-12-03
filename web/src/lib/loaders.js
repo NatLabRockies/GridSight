@@ -899,10 +899,11 @@ export async function fetchGraphTopologyData(extensionName, topologyName, { proj
  * @param {string[]} [images] - base64-encoded images for vision models
  * @returns {Promise<ReadableStream>}
  */
-export async function sendChatMessage(message, conversationId = 'default', images = null, { webgpuAvailable = false, activeExtensions = null, activeStoryId = null, activePerspectiveId = null, visibleLayerIds = null, reasoningEffort = null, extraInstructions = null, model = null, provider = null, think = null } = {}) {
+export async function sendChatMessage(message, conversationId = 'default', images = null, { webgpuAvailable = false, activeExtensions = null, activeProject = null, activeStoryId = null, activePerspectiveId = null, visibleLayerIds = null, reasoningEffort = null, extraInstructions = null, model = null, provider = null, think = null } = {}) {
   const body = { message, conversation_id: conversationId, webgpu_available: webgpuAvailable };
   if (images?.length) body.images = images;
   if (activeExtensions) body.active_extensions = activeExtensions;
+  if (activeProject) body.active_project = activeProject;
   if (activeStoryId != null) body.active_story_id = activeStoryId;
   if (activePerspectiveId != null) body.active_perspective_id = activePerspectiveId;
   if (visibleLayerIds) body.visible_layer_ids = visibleLayerIds;
@@ -1640,4 +1641,46 @@ export async function retryWorkflowRun(runId) {
     name: 'retryWorkflowRun',
   });
 }
+
+// ── Extension UI Panels (Capability.UI_PANELS) & Extension Tools ─────────────
+
+export async function fetchExtensionUiPanels({ project = '', scenario = '' } = {}) {
+  const qs = new URLSearchParams();
+  if (project) qs.set('project', project);
+  if (scenario) qs.set('scenario', scenario);
+  const suffix = qs.toString() ? `?${qs}` : '';
+  const data = await apiFetch(`/api/extensions/ui-panels${suffix}`, {
+    name: 'fetchExtensionUiPanels',
+    cache: 'no-store',
+  });
+  return data?.panels ?? [];
+}
+
+export async function fetchExtensionPanelHtml(extName, panelName, params = {}) {
+  const qs = new URLSearchParams();
+  for (const [k, v] of Object.entries(params || {})) {
+    if (v !== undefined && v !== null && v !== '') qs.set(k, String(v));
+  }
+  const suffix = qs.toString() ? `?${qs}` : '';
+  return apiFetch(
+    `/api/extensions/${encodeURIComponent(extName)}/panels/${encodeURIComponent(panelName)}${suffix}`,
+    {
+      name: 'fetchExtensionPanelHtml',
+      responseType: 'text',
+      cache: 'no-store',
+    },
+  );
+}
+
+export async function callExtensionTool(extName, toolName, args = {}) {
+  return apiFetch(
+    `/api/extensions/${encodeURIComponent(extName)}/tools/${encodeURIComponent(toolName)}`,
+    {
+      method: 'POST',
+      name: 'callExtensionTool',
+      body: { arguments: args },
+    },
+  );
+}
+
 

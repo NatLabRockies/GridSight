@@ -147,7 +147,8 @@ launch it sets up its own Python environment.
    [`docs/extensions.md`](docs/extensions.md)).
 
 To build the desktop app from source, see
-[`docs/desktop-building.md`](docs/desktop-building.md). To serve GridSight to a team from one
+[`docs/desktop-building.md`](docs/desktop-building.md). For the portable Artifact & Storage Root data model (`locations.yaml`, `gs_catalog.*`), Semantic Bulk DuckDB Contract, Torc YAML recipes, and Remote HPC Backends (GILA / Slurm), see
+[`docs/data-catalog-and-hpc.md`](docs/data-catalog-and-hpc.md). To serve GridSight to a team from one
 host, see [Run with Docker](#run-with-docker).
 
 ## Architecture

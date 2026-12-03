@@ -23,6 +23,7 @@ class Capability(str, Enum):
     GRAPH_PROVIDER = "graph_provider"
     WORKFLOWS = "workflows"
     TOOLS = "tools"
+    UI_PANELS = "ui_panels"
 
 
 @dataclass
@@ -36,6 +37,14 @@ class ExtensionManifest:
     capabilities: list[Capability] = field(default_factory=list)
     icon: str | None = None              # Material Icon name (e.g. "bolt") or URL
     min_gridsight_version: str | None = None
+    # Composable domain model:
+    # - domain: declares this extension as a base domain provider (e.g. "distribution", "bulk")
+    # - contributes_to_domain: attaches this extension's layers/tools/workflows/UI panels into
+    #   a shared domain workspace without requiring GridSight core changes
+    # - scope: "project" (default) or "overlay" (contextual layer usable over any project)
+    domain: str | None = None
+    contributes_to_domain: str | None = None
+    scope: str = "project"
 
 
 @dataclass
@@ -58,6 +67,25 @@ class ExtensionScenario:
     description: str = ""
     tags: list[str] = field(default_factory=list)
     parent_scenario_name: str | None = None  # references another ExtensionScenario.name for hierarchy
+
+
+@dataclass
+class ExtensionSystem:
+    """A loadable physical power-system model inside a Project (or System Library).
+
+    Represents the canonical physical assets (generators, lines, buses, shared
+    palette) that can be inspected statically BEFORE running any scenario, and
+    onto which weather/profile prep scenarios and solved PCM runs attach.
+    """
+
+    name: str
+    display_name: str
+    project_name: str
+    description: str = ""
+    base_scenario: str = ""      # static System-only inspection view
+    qa_status: str = "verified"  # "verified" | "draft" | "warning"
+    summary: dict[str, Any] = field(default_factory=dict)
+    scenarios: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass
@@ -438,3 +466,24 @@ class ExtensionToolSpec:
         default_factory=lambda: {"type": "object", "properties": {}}
     )
     read_only: bool = True
+
+
+@dataclass
+class UIPanelSpec:
+    """Sandboxed external UI widget/panel contributed by an extension.
+
+    GridSight hosts the panel's HTML inside a sandboxed ``<iframe>`` and
+    communicates via a standardized ``postMessage`` bridge (``gridsight:context``,
+    ``gridsight:flyTo``, ``gridsight:selectEntity``, ``gridsight:callTool``).
+    """
+
+    name: str                              # unique within extension, e.g. "straight_line_diagram"
+    display_name: str                      # e.g. "Straight-Line Diagram"
+    description: str = ""
+    icon: str | None = None                # Material Icon name, e.g. "account_tree"
+    placement: str = "floating"            # "floating" | "drawer" | "modal" | "dock_bottom"
+    default_width: int = 760
+    default_height: int = 440
+    requires_scenario: bool = True
+    requires_selection: bool = False
+    supported_entity_types: list[str] = field(default_factory=list)

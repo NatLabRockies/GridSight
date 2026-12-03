@@ -23,10 +23,42 @@ import { unlink } from "node:fs/promises";
 const ADMIN_USER = process.env.ADMIN_USER ?? "admin";
 const ADMIN_PASS = process.env.ADMIN_PASS ?? "changeme";
 const SESSION_SECRET = process.env.SESSION_SECRET ?? "dev-secret-change-me";
-const BACKEND_URL = (
+const DEFAULT_BACKEND_URL = (
   process.env.BACKEND_URL ?? "http://127.0.0.1:5001"
 ).replace(/\/$/, "");
 const API_KEY = process.env.API_KEY ?? "";
+
+// Dynamic backend registry — supports 1-click switching between the local
+// backend and a Remote HPC Backend (e.g. GILA Slurm compute node over SSH
+// tunnel or Open OnDemand reverse proxy) without restarting the UI.
+let activeBackend = {
+  id: "local",
+  label: "Local Backend",
+  url: DEFAULT_BACKEND_URL,
+  apiKey: API_KEY,
+  hostId: "localhost",
+};
+
+/** @type {Array<{ id: string; label: string; url: string; apiKey?: string; hostId?: string }>} */
+const savedBackends = [
+  { id: "local", label: "Local Backend", url: DEFAULT_BACKEND_URL, hostId: "localhost" },
+  {
+    id: "gila-tunnel",
+    label: "GILA HPC (SSH Tunnel)",
+    url: (process.env.GILA_BACKEND_URL ?? "http://127.0.0.1:5002").replace(/\/$/, ""),
+    hostId: "gila",
+  },
+];
+
+function getBackendUrl() {
+  return activeBackend.url;
+}
+function getBackendApiKey() {
+  return activeBackend.apiKey || API_KEY;
+}
+function getBackendWsUrl() {
+  return activeBackend.url.replace(/^http/, "ws");
+}
 const PORT = parseInt(process.env.BUN_PORT ?? "3001", 10);
 const IS_PROD = process.env.NODE_ENV === "production";
 // SECURE_COOKIE controls the Secure flag on the session cookie independently
@@ -479,9 +511,9 @@ function handleRevokeInvite(req, inviteId) {
   }
   // Best-effort: ask FastAPI to drop matching WS clients. Failure is
   // non-fatal — the cookie is gone, so any reconnect attempt will 401.
-  fetch(`${BACKEND_URL}/api/sync/invites/${encodeURIComponent(inviteId)}/clients`, {
+  fetch(`${getBackendUrl()}/api/sync/invites/${encodeURIComponent(inviteId)}/clients`, {
     method: "DELETE",
-    headers: { "X-MyApp-ApiKey": API_KEY },
+    headers: { "X-MyApp-ApiKey": getBackendApiKey() },
   }).catch(() => { /* swallow */ });
   return json({ ok: true }, 200, corsHeaders(req));
 }
@@ -586,10 +618,10 @@ async function mintWsTicket(sessionKey, inviteId) {
   // backend stores ticket → sessionKey for ~60s and removes after first
   // successful WS connect or expiry.
   try {
-    await fetch(`${BACKEND_URL}/api/sync/ws-tickets`, {
+    await fetch(`${getBackendUrl()}/api/sync/ws-tickets`, {
       method: "POST",
       headers: {
-        "X-MyApp-ApiKey": API_KEY,
+        "X-MyApp-ApiKey": getBackendApiKey(),
         "content-type": "application/json",
       },
       body: JSON.stringify({ ticket, sessionKey, inviteId, ttlMs: 60_000 }),
@@ -614,8 +646,6 @@ async function mintWsTicket(sessionKey, inviteId) {
 // a valid session cookie.
 // ---------------------------------------------------------------------------
 
-const BACKEND_WS_URL = BACKEND_URL.replace(/^http/, "ws");
-
 function handleSyncWsUpgrade(req, server, pathname) {
   const url = new URL(req.url);
   const ticket = url.searchParams.get("ticket");
@@ -629,7 +659,7 @@ function handleSyncWsUpgrade(req, server, pathname) {
   if (!sessionKey) return err("Missing session key", 400);
 
   const upstreamUrl =
-    `${BACKEND_WS_URL}/ws/sync/${encodeURIComponent(decodeURIComponent(sessionKey))}` +
+    `${getBackendWsUrl()}/ws/sync/${encodeURIComponent(decodeURIComponent(sessionKey))}` +
     (ticket ? `?ticket=${encodeURIComponent(ticket)}` : "");
 
   const ok = server.upgrade(req, {
@@ -640,19 +670,140 @@ function handleSyncWsUpgrade(req, server, pathname) {
 }
 
 // ---------------------------------------------------------------------------
-// Backend proxy helper
+// Backend proxy helper + Remote HPC Backend Switcher endpoints
 // ---------------------------------------------------------------------------
 
+async function probeBackend(url, apiKey) {
+  const cleanUrl = url.replace(/\/$/, "");
+  const headers = { "X-MyApp-ApiKey": apiKey || API_KEY };
+  try {
+    const locRes = await fetch(`${cleanUrl}/api/catalog/locations`, {
+      headers,
+      signal: AbortSignal.timeout(4000),
+    });
+    if (locRes.ok) {
+      const payload = await locRes.json();
+      const data = payload?.data ?? payload;
+      return {
+        reachable: true,
+        hostId: data?.host_id || "unknown",
+        storageRoots: data?.storage_roots || [],
+      };
+    }
+    // Fallback probe for older backends without /api/catalog/locations
+    const extRes = await fetch(`${cleanUrl}/api/extensions`, {
+      headers,
+      signal: AbortSignal.timeout(4000),
+    });
+    return {
+      reachable: extRes.ok,
+      hostId: "unknown",
+      storageRoots: [],
+      error: extRes.ok ? null : `HTTP ${extRes.status}`,
+    };
+  } catch (e) {
+    return {
+      reachable: false,
+      hostId: null,
+      storageRoots: [],
+      error: e?.message || "Connection failed",
+    };
+  }
+}
+
+async function handleBackendStatus(req) {
+  const session = getSession(getSessionToken(req));
+  if (!session) return err("Unauthorized", 401);
+  const probe = await probeBackend(activeBackend.url, activeBackend.apiKey);
+  if (probe.reachable && probe.hostId && probe.hostId !== "unknown") {
+    activeBackend = { ...activeBackend, hostId: probe.hostId };
+  }
+  return json({
+    active: {
+      id: activeBackend.id,
+      label: activeBackend.label,
+      url: activeBackend.url,
+      hostId: activeBackend.hostId,
+      isRemote: activeBackend.url !== DEFAULT_BACKEND_URL,
+      reachable: probe.reachable,
+      storageRoots: probe.storageRoots,
+      error: probe.error || null,
+    },
+    defaultUrl: DEFAULT_BACKEND_URL,
+    backends: savedBackends.map((b) => ({
+      id: b.id,
+      label: b.label,
+      url: b.url,
+      hostId: b.hostId || null,
+    })),
+  });
+}
+
+async function handleBackendSelect(req) {
+  const session = getSession(getSessionToken(req));
+  if (!session) return err("Unauthorized", 401);
+  let body;
+  try {
+    body = await req.json();
+  } catch {
+    return err("Invalid JSON body", 400);
+  }
+  const rawUrl = String(body?.url ?? "").trim().replace(/\/$/, "");
+  if (!/^https?:\/\/[^/\s]+/i.test(rawUrl)) {
+    return err("Backend URL must start with http:// or https://", 400);
+  }
+  const apiKey = body?.apiKey ? String(body.apiKey) : API_KEY;
+  const probe = await probeBackend(rawUrl, apiKey);
+  if (!probe.reachable && !body?.force) {
+    return json(
+      {
+        error: `Could not reach GridSight backend at ${rawUrl}: ${probe.error || "unreachable"}`,
+        probe,
+      },
+      502,
+    );
+  }
+  const id = String(body?.id || (rawUrl === DEFAULT_BACKEND_URL ? "local" : `remote-${Date.now()}`));
+  const label = String(
+    body?.label || (rawUrl === DEFAULT_BACKEND_URL ? "Local Backend" : `Remote (${probe.hostId || rawUrl})`),
+  );
+  const hostId = String(probe.hostId && probe.hostId !== "unknown" ? probe.hostId : body?.hostId || "remote");
+  activeBackend = { id, label, url: rawUrl, apiKey, hostId };
+
+  const existingIdx = savedBackends.findIndex((b) => b.url === rawUrl || b.id === id);
+  if (existingIdx >= 0) {
+    savedBackends[existingIdx] = { id, label, url: rawUrl, hostId };
+  } else {
+    savedBackends.push({ id, label, url: rawUrl, hostId });
+  }
+  console.log(`[bun]  Switched active backend -> ${label} (${rawUrl}, host=${hostId})`);
+  return handleBackendStatus(req);
+}
+
+async function handleBackendReset(req) {
+  const session = getSession(getSessionToken(req));
+  if (!session) return err("Unauthorized", 401);
+  activeBackend = {
+    id: "local",
+    label: "Local Backend",
+    url: DEFAULT_BACKEND_URL,
+    apiKey: API_KEY,
+    hostId: "localhost",
+  };
+  console.log(`[bun]  Reset active backend -> Local (${DEFAULT_BACKEND_URL})`);
+  return handleBackendStatus(req);
+}
+
 /**
- * Forward a request to the Python backend, injecting the API key header.
- * @param {string} backendPath  – path + query string to append to BACKEND_URL
+ * Forward a request to the active Python backend, injecting the API key header.
+ * @param {string} backendPath  – path + query string to append to active backend URL
  * @param {Request} req         – original incoming request (for method/body/headers)
  */
 async function proxyToBackend(backendPath, req) {
-  const url = `${BACKEND_URL}${backendPath}`;
+  const url = `${getBackendUrl()}${backendPath}`;
 
   const headers = new Headers();
-  headers.set("X-MyApp-ApiKey", API_KEY);
+  headers.set("X-MyApp-ApiKey", getBackendApiKey());
   // Forward content-type and content-length for POST/PUT bodies
   const ct = req.headers.get("content-type");
   if (ct) headers.set("content-type", ct);
@@ -951,6 +1102,14 @@ async function handleRequest(req, server) {
     return proxyToBackend(pathname + url.search, req);
   }
 
+  // ── Remote HPC Backend Switcher (operator-only; handled by Bun proxy) ────
+  if (pathname === "/api/backend/status" && req.method === "GET")
+    return handleBackendStatus(req);
+  if (pathname === "/api/backend/select" && req.method === "POST")
+    return handleBackendSelect(req);
+  if (pathname === "/api/backend/reset" && req.method === "POST")
+    return handleBackendReset(req);
+
   // ── API proxy routes ───────────────────────────────────────────────────────
   if (pathname.startsWith("/api/")) {
     return handleApiRequest(pathname, req);
@@ -1048,7 +1207,7 @@ console.log(
   `✅ GridSight API server running on http://localhost:${server.port}`,
 );
 console.log(`   Mode      : ${IS_PROD ? "production" : "development"}`);
-console.log(`   Backend   : ${BACKEND_URL}`);
+console.log(`   Backend   : ${DEFAULT_BACKEND_URL}`);
 if (IS_PROD) {
   console.log(`   Serving   : ${DIST_DIR}`);
 }

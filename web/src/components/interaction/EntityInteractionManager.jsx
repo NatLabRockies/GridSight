@@ -71,6 +71,7 @@ import HeatmapChart from './HeatmapChart.jsx';
 import HistogramChart from './HistogramChart.jsx';
 import DataControlPanel from './DataControlPanel.jsx';
 import ResizableChartContainer from './ResizableChartContainer.jsx';
+import InlineExtensionPanel from './InlineExtensionPanel.jsx';
 
 import {
   fetchEntityTimeseries,
@@ -139,6 +140,8 @@ export default function EntityInteractionManager({
   scenarioState,
   onPopOutChart,                // (extName, spec, entityId) => void
   onPopOutBuiltinTimeseries,    // ({layerId, entityId, dsId, label}) => void
+  onPopOutUiPanel,              // ({extension, name, display_name}) => void
+  onFlyTo,                      // ({longitude, latitude, zoom, entityId, ...}) => void
   webgpu = false,
   // Bumped by App.jsx whenever any input control change invalidates a
   // dataset. We add it to the chart-specs fetch deps so extensions that
@@ -615,6 +618,61 @@ export default function EntityInteractionManager({
           </ChartErrorBoundary>
         );
       }
+    }
+  }
+
+  // Inline extension UI panels declared via "ui_panel:<panel_name>" in
+  // hoverContent / clickContent (e.g. compact Straight-Line Diagram tooltip).
+  const uiPanelTokens = content.filter(
+    (item) => typeof item === 'string' && item.startsWith('ui_panel:'),
+  );
+  if (uiPanelTokens.length > 0 && extensionName) {
+    for (const token of uiPanelTokens) {
+      const panelName = token.slice('ui_panel:'.length);
+      if (!panelName) continue;
+      const sectionKey = `ui-panel-${panelName}`;
+      const collapsed = !!collapsedSections[sectionKey];
+      const displayLabel = panelName
+        .split('_')
+        .map((w) => (w ? w[0].toUpperCase() + w.slice(1) : ''))
+        .join(' ');
+      sections.push(
+        <ChartErrorBoundary key={`${sectionKey}-boundary`}>
+          <Box sx={{ mt: 0.75, display: 'flex', flexDirection: 'column' }}>
+            <SectionHeader
+              label={displayLabel}
+              collapsed={collapsed}
+              onToggle={() => toggleSection(sectionKey)}
+              onPopOut={
+                onPopOutUiPanel
+                  ? () => {
+                      onPopOutUiPanel({
+                        extension: extensionName,
+                        name: panelName,
+                        display_name: displayLabel,
+                        default_width: 820,
+                        default_height: 460,
+                      });
+                    }
+                  : undefined
+              }
+            />
+            <Collapse in={!collapsed} unmountOnExit>
+              <InlineExtensionPanel
+                extensionName={extensionName}
+                panelName={panelName}
+                project={project}
+                scenario={scenario}
+                entityId={entityId}
+                feature={interactionState?.feature}
+                trigger={trigger}
+                height={trigger === 'click' ? 200 : 165}
+                onFlyTo={onFlyTo}
+              />
+            </Collapse>
+          </Box>
+        </ChartErrorBoundary>
+      );
     }
   }
 

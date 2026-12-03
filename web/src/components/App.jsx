@@ -91,6 +91,11 @@ import useWorkerPrecompute from "../hooks/useWorkerPrecompute.js";
 import useGpuTimeseries from "../hooks/useGpuTimeseries.js";
 import { useDisplayScale } from "../lib/DisplayScaleContext.jsx";
 import { applyVerticalFillMinZoom, applyRenderPixelRatio } from "../lib/mapCamera.js";
+import {
+  allowsHoverTooltip,
+  allowsClickTooltip,
+  resolveLayerTooltipMode,
+} from "../lib/tooltipMode.js";
 import { logViewport } from "../lib/viewportDebug.js";
 import useExtensionsCatalog from "../hooks/useExtensionsCatalog.js";
 import { useActiveStoryPrompts } from "../hooks/useActiveStoryPrompts.js";
@@ -109,6 +114,7 @@ const EntityInteractionManager = lazy(() => import("./interaction/EntityInteract
 const ScenarioChartsPanel = lazy(() => import("./charts/ScenarioChartsPanel.jsx"));
 const AiChartPanel = lazy(() => import("./charts/AiChartPanel.jsx"));
 const BuiltinTimeseriesPanel = lazy(() => import("./charts/BuiltinTimeseriesPanel.jsx"));
+const ExtensionPanelHost = lazy(() => import("./controllers/ExtensionPanelHost.jsx"));
 import ChartTrayContainer from './shell/ChartTrayContainer.jsx';
 import ChartsMenu from './shell/ChartsMenu.jsx';
 import ChartDocks from './shell/ChartDocks.jsx';
@@ -674,6 +680,42 @@ export function App() {
   // ── Entity interaction state (hover/click popups) ─────────────────────────
   // Shape: { layerId, entityId, feature, coordinate: {x,y,lng,lat}, trigger: 'hover'|'click', content: string[] }
   const [interactionState, setInteractionState] = useState(null);
+  const [activeExtensionPanel, setActiveExtensionPanel] = useState(null);
+
+  // Dismiss any active popup if its layer's per-layer tooltipMode no longer permits it
+  useEffect(() => {
+    if (!interactionState?.layerId) return;
+    const mode = resolveLayerTooltipMode(map.state.localStyle[interactionState.layerId]);
+    if (interactionState.trigger === "hover" && !allowsHoverTooltip(mode)) {
+      setInteractionState(null);
+    } else if (interactionState.trigger === "click" && !allowsClickTooltip(mode)) {
+      setInteractionState(null);
+    }
+  }, [interactionState, map.state.localStyle]);
+
+  const handleExtensionPanelFlyTo = useCallback((msg) => {
+    const lon = Number(msg?.longitude);
+    const lat = Number(msg?.latitude);
+    const m = mapRef.current?.getMap?.();
+    if (m && Number.isFinite(lon) && Number.isFinite(lat)) {
+      const targetZoom = Number.isFinite(Number(msg?.zoom))
+        ? Number(msg.zoom)
+        : Math.max(m.getZoom?.() ?? 14, 15.8);
+      m.flyTo({ center: [lon, lat], zoom: targetZoom, duration: 650 });
+    }
+    if (msg?.geometry || (Number.isFinite(lon) && Number.isFinite(lat))) {
+      const geom = msg.geometry || { type: "Point", coordinates: [lon, lat] };
+      const props = msg.properties || { id: msg.entityId || msg.label || "" };
+      setInteractionState({
+        layerId: msg.layerId || "extension-panel-highlight",
+        entityId: msg.entityId || props.equipment_id || props.bus_id || props.line_id || "",
+        feature: { type: "Feature", geometry: geom, properties: props },
+        coordinate: Number.isFinite(lon) && Number.isFinite(lat) ? { lng: lon, lat } : null,
+        trigger: "click",
+        content: [],
+      });
+    }
+  }, []);
 
   // Clear any active hover when playback starts — picking is disabled during
   // animation, so a stale hover tooltip would never auto-dismiss otherwise.
@@ -697,6 +739,11 @@ export function App() {
 
   function handleLayerHover(info) {
     if (!info.object) {
+      setInteractionState((prev) => (prev?.trigger === 'hover' ? null : prev));
+      return;
+    }
+    const layerTipMode = resolveLayerTooltipMode(map.state.localStyle[info.layerId]);
+    if (!allowsHoverTooltip(layerTipMode)) {
       setInteractionState((prev) => (prev?.trigger === 'hover' ? null : prev));
       return;
     }
@@ -726,6 +773,10 @@ export function App() {
   function handleLayerClick(info) {
     if (!info.object) {
       setInteractionState(null);
+      return;
+    }
+    const layerTipMode = resolveLayerTooltipMode(map.state.localStyle[info.layerId]);
+    if (!allowsClickTooltip(layerTipMode)) {
       return;
     }
     const layerId = info.layerId;
@@ -1854,6 +1905,7 @@ export function App() {
             setChartsMenu={ui.setChartsMenu}
             onToggleExtension={handleExtensionToggle}
             onOpenInputControls={(e) => handleListItemClick('inputControls', e)}
+            onOpenUiPanel={(panelSpec) => setActiveExtensionPanel(panelSpec)}
           />
           <SidebarToolsList
             showLabels={showLabels}
@@ -1892,11 +1944,26 @@ export function App() {
               scenarioState={scenarioState}
               onPopOutChart={openEntityChart}
               onPopOutBuiltinTimeseries={openBuiltinTimeseries}
+              onPopOutUiPanel={(panelSpec) => setActiveExtensionPanel(panelSpec)}
+              onFlyTo={handleExtensionPanelFlyTo}
               webgpu={gpuCapabilities.webgpu}
               inputControlRefreshKey={versions.state.inputControlRefreshKey}
               onInputControlInvalidated={handleDatasetsInvalidated}
             />
           </Suspense>
+
+          {activeExtensionPanel && (
+            <Suspense fallback={null}>
+              <ExtensionPanelHost
+                panel={activeExtensionPanel}
+                scenarioState={scenarioState}
+                interactionState={interactionState}
+                currentTime={currentTime}
+                onFlyTo={handleExtensionPanelFlyTo}
+                onClose={() => setActiveExtensionPanel(null)}
+              />
+            </Suspense>
+          )}
 
           {Object.values(layout.state.listItemOpen).some(Boolean) && (
               <Box
@@ -2009,7 +2076,7 @@ export function App() {
         />
       </MapView>
       <ViewportDebugHUD mapRef={mapRef} />
-      {!isDisplay && <ChatPanel open={ui.state.chatOpen} onClose={() => ui.setChatOpen(false)} chartDAG={chartDAG} webgpu={gpuCapabilities.webgpu} onInputControlChanged={handleAIInputControlChanged} onLayerStyleChanged={handleAILayerStyleChanged} onLayerVisibilityChanged={handleAILayerVisibilityChanged} onCrossLayerConfig={handleAICrossLayerConfig} onApplyPerspective={handleAIApplyPerspective} onCreatePerspective={handleAICreatePerspective} onApplyStory={handleAIApplyStory} onSwitchScenario={handleAISwitchScenario} onHoverChart={handleAIHoverChart} anchoredLayers={map.state.anchoredLayers} anchoredCharts={map.state.anchoredCharts} activeExtensions={ui.state.expandedExt ? [ui.state.expandedExt] : extensions.filter(e => e.state !== "disabled").map(e => e.name)} pendingMessage={layout.state.chatPendingMessage} onPendingMessageConsumed={() => layout.setChatPendingMessage(null)} suggestedPrompts={activeStoryPrompts} activeStoryId={layout.state.activeStory} activePerspectiveId={layout.state.activePerspective} visibleLayerIds={Object.entries(map.state.visibility).filter(([, v]) => v).map(([k]) => Number(k))} onExpandedChange={setChatDrawerExpanded} trayInset={trayWidth} />}
+      {!isDisplay && <ChatPanel open={ui.state.chatOpen} onClose={() => ui.setChatOpen(false)} chartDAG={chartDAG} webgpu={gpuCapabilities.webgpu} onInputControlChanged={handleAIInputControlChanged} onLayerStyleChanged={handleAILayerStyleChanged} onLayerVisibilityChanged={handleAILayerVisibilityChanged} onCrossLayerConfig={handleAICrossLayerConfig} onApplyPerspective={handleAIApplyPerspective} onCreatePerspective={handleAICreatePerspective} onApplyStory={handleAIApplyStory} onSwitchScenario={handleAISwitchScenario} onHoverChart={handleAIHoverChart} anchoredLayers={map.state.anchoredLayers} anchoredCharts={map.state.anchoredCharts} activeExtensions={ui.state.expandedExt ? [ui.state.expandedExt] : extensions.filter(e => e.state !== "disabled").map(e => e.name)} activeProject={scenarioState?.project || null} pendingMessage={layout.state.chatPendingMessage} onPendingMessageConsumed={() => layout.setChatPendingMessage(null)} suggestedPrompts={activeStoryPrompts} activeStoryId={layout.state.activeStory} activePerspectiveId={layout.state.activePerspective} visibleLayerIds={Object.entries(map.state.visibility).filter(([, v]) => v).map(([k]) => Number(k))} onExpandedChange={setChatDrawerExpanded} trayInset={trayWidth} />}
       {layout.state.previewSource && <DataPreviewPanel source={layout.state.previewSource} onClose={() => layout.setPreviewSource(null)} />}
       <DialogsHost
         extDialogs={extDialogs}

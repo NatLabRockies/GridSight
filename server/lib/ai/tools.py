@@ -25,6 +25,7 @@ class ChatContext:
     conversation_id: str
     ai_model: str
     user_id: int | None = None
+    active_project: str | None = None
     autonomous: bool = False
     max_workflow_runs: int | None = None
     workflow_runs_submitted: int = 0
@@ -108,6 +109,18 @@ def execute_tool(
             return _exec_retry_workflow_run(arguments, duckdb_engine, registry)
         elif tool_name == "cancel_workflow_run":
             return _exec_cancel_workflow_run(arguments)
+        elif tool_name == "list_extension_domains":
+            return json.dumps(registry.list_domains(), default=str)
+        elif tool_name == "list_ui_panels":
+            return json.dumps(
+                {
+                    "panels": registry.list_ui_panels(
+                        project=arguments.get("project") or None,
+                        scenario=arguments.get("scenario") or None,
+                    )
+                },
+                default=str,
+            )
         elif tool_name == "list_extension_tools":
             return _exec_list_extension_tools(arguments, registry)
         elif tool_name == "call_extension_tool":
@@ -139,9 +152,17 @@ def execute_tool(
         elif tool_name == "update_description":
             return _exec_update_description(arguments, db)
         elif tool_name == "save_memory":
-            return _exec_save_memory(arguments, db)
+            return _exec_save_memory(arguments, db, chat_context=chat_context)
         elif tool_name == "search_memory":
-            return _exec_search_memory(arguments, db)
+            return _exec_search_memory(arguments, db, chat_context=chat_context)
+        elif tool_name == "get_project_context":
+            return _exec_get_project_context(arguments, chat_context=chat_context)
+        elif tool_name == "read_project_context_file":
+            return _exec_read_project_context_file(arguments, chat_context=chat_context)
+        elif tool_name == "write_project_context_file":
+            return _exec_write_project_context_file(arguments, chat_context=chat_context)
+        elif tool_name == "link_project_workspace":
+            return _exec_link_project_workspace(arguments)
         elif tool_name == "search_artifacts":
             return _exec_search_artifacts(arguments, db)
         elif tool_name == "list_perspectives":
@@ -824,21 +845,25 @@ def _exec_sync_workflow_artifacts(
 def _exec_list_workflow_templates(args: dict, registry: ExtensionRegistry) -> str:
     from dataclasses import asdict
     from gridsight.extensions import Capability
+    from lib.compute.yaml_recipes import YAML_RECIPE_ALIASES, list_yaml_recipe_templates
 
     ext_filter = (args.get("extension") or "").strip()
     templates = []
-    for ext_name, ext in registry.items():
-        if ext_filter and ext_name != ext_filter:
-            continue
-        manifest = registry.get_manifest(ext_name)
-        if not manifest or Capability.WORKFLOWS not in manifest.capabilities:
-            continue
-        for tmpl in ext.list_workflow_templates():
-            templates.append({
-                "extension": ext_name,
-                "extension_display_name": manifest.display_name,
-                **asdict(tmpl),
-            })
+    if not ext_filter or ext_filter not in YAML_RECIPE_ALIASES:
+        for ext_name, ext in registry.items():
+            if ext_filter and ext_name != ext_filter:
+                continue
+            manifest = registry.get_manifest(ext_name)
+            if not manifest or Capability.WORKFLOWS not in manifest.capabilities:
+                continue
+            for tmpl in ext.list_workflow_templates():
+                templates.append({
+                    "extension": ext_name,
+                    "extension_display_name": manifest.display_name,
+                    **asdict(tmpl),
+                })
+    if (not ext_filter or ext_filter in YAML_RECIPE_ALIASES) and TORC_MANAGER is not None:
+        templates.extend(list_yaml_recipe_templates(TORC_MANAGER.data_dir))
     return json.dumps({"templates": templates}, default=str)
 
 
@@ -2392,14 +2417,93 @@ def _exec_set_style_preference(args: dict, db: Any | None) -> str:
         session.close()
 
 
-def _exec_save_memory(args: dict, db: Any | None) -> str:
-    """Save a reusable artifact to AI memory."""
-    if not db:
-        return json.dumps({"error": "Database not available"})
+def _resolve_project_scope(args: dict, chat_context: ChatContext | None = None) -> str | None:
+    proj = (args.get("project") or "").strip() if isinstance(args.get("project"), str) else ""
+    if proj:
+        return proj
+    if chat_context and chat_context.active_project:
+        return chat_context.active_project.strip() or None
+    return None
 
-    from datetime import datetime, timezone
-    from models.orm import AIMemory
 
+def _exec_get_project_context(args: dict, chat_context: ChatContext | None = None) -> str:
+    from lib.project_context import PROJECT_CONTEXT_MANAGER
+
+    proj = _resolve_project_scope(args, chat_context)
+    if not proj:
+        return json.dumps({"error": "project is required (no active_project set)"})
+    try:
+        return json.dumps(
+            PROJECT_CONTEXT_MANAGER.get_project_context(
+                proj, include_memory=bool(args.get("include_memory", True))
+            ),
+            default=str,
+        )
+    except Exception as e:
+        return json.dumps({"error": str(e)})
+
+
+def _exec_read_project_context_file(args: dict, chat_context: ChatContext | None = None) -> str:
+    from lib.project_context import PROJECT_CONTEXT_MANAGER
+
+    proj = _resolve_project_scope(args, chat_context)
+    if not proj:
+        return json.dumps({"error": "project is required"})
+    try:
+        return json.dumps(
+            PROJECT_CONTEXT_MANAGER.read_context_file(
+                proj,
+                args.get("category", "brief"),
+                args.get("filename", "PROJECT.md"),
+            ),
+            default=str,
+        )
+    except Exception as e:
+        return json.dumps({"error": str(e)})
+
+
+def _exec_write_project_context_file(args: dict, chat_context: ChatContext | None = None) -> str:
+    from lib.project_context import PROJECT_CONTEXT_MANAGER
+
+    proj = _resolve_project_scope(args, chat_context)
+    if not proj:
+        return json.dumps({"error": "project is required"})
+    try:
+        return json.dumps(
+            PROJECT_CONTEXT_MANAGER.write_context_file(
+                proj,
+                args.get("category", "brief"),
+                args.get("filename", "PROJECT.md"),
+                args.get("content", ""),
+            ),
+            default=str,
+        )
+    except Exception as e:
+        return json.dumps({"error": str(e)})
+
+
+def _exec_link_project_workspace(args: dict) -> str:
+    from lib.project_context import PROJECT_CONTEXT_MANAGER
+
+    proj = args.get("project")
+    path = args.get("path")
+    if not proj or not path:
+        return json.dumps({"error": "project and path are required"})
+    try:
+        return json.dumps(
+            PROJECT_CONTEXT_MANAGER.link_project_workspace(proj, path),
+            default=str,
+        )
+    except Exception as e:
+        return json.dumps({"error": str(e)})
+
+
+def _exec_save_memory(
+    args: dict,
+    db: Any | None,
+    chat_context: ChatContext | None = None,
+) -> str:
+    """Save a reusable artifact to AI memory (project-partitioned when project is set)."""
     name = args.get("name", "")
     description = args.get("description", "")
     memory_type = args.get("memory_type", "insight")
@@ -2408,6 +2512,31 @@ def _exec_save_memory(args: dict, db: Any | None) -> str:
 
     if not name:
         return json.dumps({"error": "name is required"})
+
+    project = _resolve_project_scope(args, chat_context)
+    if project:
+        from lib.project_context import PROJECT_CONTEXT_MANAGER
+
+        try:
+            return json.dumps(
+                PROJECT_CONTEXT_MANAGER.save_project_memory(
+                    project,
+                    name=name,
+                    description=description,
+                    memory_type=memory_type,
+                    content=content,
+                    tags=tags,
+                ),
+                default=str,
+            )
+        except Exception as e:
+            return json.dumps({"error": str(e)})
+
+    if not db:
+        return json.dumps({"error": "Database not available"})
+
+    from datetime import datetime, timezone
+    from models.orm import AIMemory
 
     session = db.get_session()
     try:
@@ -2437,16 +2566,37 @@ def _exec_save_memory(args: dict, db: Any | None) -> str:
         session.close()
 
 
-def _exec_search_memory(args: dict, db: Any | None) -> str:
-    """Search AI memory for previously saved artifacts."""
+def _exec_search_memory(
+    args: dict,
+    db: Any | None,
+    chat_context: ChatContext | None = None,
+) -> str:
+    """Search AI memory (strictly isolated to project when project is set)."""
+    query = args.get("query", "")
+    memory_type = args.get("memory_type")
+    limit = min(args.get("limit", 10), 50)
+
+    project = _resolve_project_scope(args, chat_context)
+    if project:
+        from lib.project_context import PROJECT_CONTEXT_MANAGER
+
+        try:
+            return json.dumps(
+                PROJECT_CONTEXT_MANAGER.search_project_memory(
+                    project,
+                    query=query,
+                    memory_type=memory_type,
+                    limit=limit,
+                ),
+                default=str,
+            )
+        except Exception as e:
+            return json.dumps({"error": str(e)})
+
     if not db:
         return json.dumps({"error": "Database not available"})
 
     from models.orm import AIMemory
-
-    query = args.get("query", "")
-    memory_type = args.get("memory_type")
-    limit = min(args.get("limit", 10), 50)
 
     session = db.get_session()
     try:

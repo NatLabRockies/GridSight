@@ -35,6 +35,12 @@ import httpx
 import yaml
 
 from gridsight.extensions import Capability, ComputeTarget
+from lib.compute.yaml_recipes import (
+    YAML_RECIPE_ALIASES,
+    YAML_RECIPE_EXTENSION_ID,
+    build_yaml_recipe_workflow,
+    list_yaml_recipe_templates,
+)
 
 logger = logging.getLogger("gridsight.compute")
 
@@ -951,13 +957,27 @@ class TorcManager:
                     if p.is_file()
                 ]
 
+        # Reload Semantic Bulk Catalog if a workflow registered/updated scenarios
+        bulk_catalog = getattr(app_state, "bulk_catalog", None)
+        duckdb_engine = getattr(app_state, "duckdb_engine", None)
+        if bulk_catalog is not None and duckdb_engine is not None:
+            try:
+                bulk_catalog.reload()
+                bulk_catalog.mount_duckdb(duckdb_engine.conn, duckdb_engine.lock)
+            except Exception:
+                logger.warning("Bulk catalog reload failed after workflow sync", exc_info=True)
+
         # Refresh extension & broadcast live reload
-        ext = app_state.extension_registry.get(ext_name)
-        if ext is not None and hasattr(ext, "on_workflow_completed"):
-            ext.on_workflow_completed({**rec_copy, "local_output_dir": str(dest_dir)})
         from routes.extensions import refresh_extension_runtime
 
-        refresh_extension_runtime(app_state, ext_name)
+        if ext_name in YAML_RECIPE_ALIASES:
+            for reg_name in list(app_state.extension_registry.keys()):
+                refresh_extension_runtime(app_state, reg_name)
+        else:
+            ext = app_state.extension_registry.get(ext_name)
+            if ext is not None and hasattr(ext, "on_workflow_completed"):
+                ext.on_workflow_completed({**rec_copy, "local_output_dir": str(dest_dir)})
+            refresh_extension_runtime(app_state, ext_name)
         with self._lock:
             if run_id in self._runs:
                 self._runs[run_id]["local_output_dir"] = str(dest_dir)
@@ -1049,14 +1069,19 @@ class TorcManager:
         params: dict[str, Any],
         target_name: str = "local",
     ) -> dict[str, Any]:
-        """Build an extension workflow and execute it via Torc."""
-        registry = app_state.extension_registry
-        ext = registry.get(ext_name)
-        if ext is None:
-            raise KeyError(f"Extension '{ext_name}' not found")
-        manifest = registry.get_manifest(ext_name)
-        if not manifest or Capability.WORKFLOWS not in manifest.capabilities:
-            raise ValueError(f"Extension '{ext_name}' does not declare Capability.WORKFLOWS")
+        """Build an extension or declarative YAML recipe workflow and execute it via Torc."""
+        is_yaml_recipe = ext_name in YAML_RECIPE_ALIASES
+        if not is_yaml_recipe:
+            registry = app_state.extension_registry
+            ext = registry.get(ext_name)
+            if ext is None:
+                raise KeyError(f"Extension '{ext_name}' not found")
+            manifest = registry.get_manifest(ext_name)
+            if not manifest or Capability.WORKFLOWS not in manifest.capabilities:
+                raise ValueError(f"Extension '{ext_name}' does not declare Capability.WORKFLOWS")
+        else:
+            ext = None
+            ext_name = YAML_RECIPE_EXTENSION_ID
 
         target = self.get_target(target_name)
         run_id = uuid.uuid4().hex[:12]
@@ -1071,7 +1096,16 @@ class TorcManager:
             options=dict(target.options),
         )
 
-        built = ext.build_workflow(template_name, dict(params or {}), target_for_build)
+        if is_yaml_recipe:
+            built = build_yaml_recipe_workflow(
+                template_name,
+                dict(params or {}),
+                target_for_build,
+                data_dir=self.data_dir,
+                run_id=run_id,
+            )
+        else:
+            built = ext.build_workflow(template_name, dict(params or {}), target_for_build)
         spec_path = run_dir / "workflow.yaml"
         spec_path.write_text(
             yaml.safe_dump(built.torc_spec, sort_keys=False),
@@ -1409,12 +1443,21 @@ class TorcManager:
                                 self._save_runs()
                 else:
                     try:
-                        ext = app_state.extension_registry.get(ext_name)
-                        if ext is not None and hasattr(ext, "on_workflow_completed"):
-                            ext.on_workflow_completed(rec_snapshot)
+                        bulk_catalog = getattr(app_state, "bulk_catalog", None)
+                        duckdb_engine = getattr(app_state, "duckdb_engine", None)
+                        if bulk_catalog is not None and duckdb_engine is not None:
+                            bulk_catalog.reload()
+                            bulk_catalog.mount_duckdb(duckdb_engine.conn, duckdb_engine.lock)
                         from routes.extensions import refresh_extension_runtime
 
-                        refresh_extension_runtime(app_state, ext_name)
+                        if ext_name in YAML_RECIPE_ALIASES:
+                            for reg_name in list(app_state.extension_registry.keys()):
+                                refresh_extension_runtime(app_state, reg_name)
+                        else:
+                            ext = app_state.extension_registry.get(ext_name)
+                            if ext is not None and hasattr(ext, "on_workflow_completed"):
+                                ext.on_workflow_completed(rec_snapshot)
+                            refresh_extension_runtime(app_state, ext_name)
                         refreshed = True
                     except Exception as e:
                         logger.exception("Post-workflow refresh failed for %s", ext_name)

@@ -9,9 +9,15 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from gridsight.extensions import Capability
+from gridsight.extensions import Capability, ComputeTarget
 from lib.auth import require_api_key
+from lib.bulk_catalog import BulkCatalogManager
 from lib.compute import TorcManager, is_compute_enabled
+from lib.compute.yaml_recipes import (
+    YAML_RECIPE_ALIASES,
+    build_yaml_recipe_workflow,
+    list_yaml_recipe_templates,
+)
 from lib.extensions.registry import ExtensionRegistry
 from lib.responses import make_response
 
@@ -244,26 +250,277 @@ async def deleteProjectHpcAccount(
 async def listWorkflowTemplates(
     request: Request,
     extension: str | None = None,
+    domain: str | None = None,
     _=Depends(require_api_key),
 ):
     registry: ExtensionRegistry = request.app.state.extension_registry
     templates = []
-    for ext_name, ext in registry.items():
-        if extension and ext_name != extension:
-            continue
-        manifest = registry.get_manifest(ext_name)
-        if not manifest or Capability.WORKFLOWS not in manifest.capabilities:
-            continue
-        try:
-            for tmpl in ext.list_workflow_templates():
-                templates.append({
-                    "extension": ext_name,
-                    "extension_display_name": manifest.display_name,
-                    **asdict(tmpl),
-                })
-        except Exception:
-            logger.exception("list_workflow_templates failed for %s", ext_name)
+    if not extension or extension not in YAML_RECIPE_ALIASES:
+        for ext_name, ext in registry.items():
+            if extension and ext_name != extension:
+                continue
+            manifest = registry.get_manifest(ext_name)
+            if not manifest or Capability.WORKFLOWS not in manifest.capabilities:
+                continue
+            ext_domain = getattr(manifest, "contributes_to_domain", None) or getattr(manifest, "domain", None)
+            if domain and ext_domain != domain:
+                continue
+            try:
+                for tmpl in ext.list_workflow_templates():
+                    templates.append({
+                        "extension": ext_name,
+                        "extension_display_name": manifest.display_name,
+                        "domain": ext_domain,
+                        **asdict(tmpl),
+                    })
+            except Exception:
+                logger.exception("list_workflow_templates failed for %s", ext_name)
+
+    if not extension or extension in YAML_RECIPE_ALIASES:
+        mgr = getattr(request.app.state, "torc_manager", None)
+        if mgr is not None:
+            for rec in list_yaml_recipe_templates(mgr.data_dir):
+                if domain and rec.get("domain") != domain:
+                    continue
+                templates.append(rec)
+
     return make_response({"templates": templates})
+
+
+class PreviewRecipeBody(BaseModel):
+    params: dict[str, Any] = Field(default_factory=dict)
+    target: str = "local"
+
+
+@router.post("/api/workflows/recipes/{recipe_name}/preview")
+async def previewYamlRecipe(
+    recipe_name: str,
+    body: PreviewRecipeBody,
+    request: Request,
+    _=Depends(require_api_key),
+):
+    """Render a declarative Torc YAML recipe without submitting it."""
+    import yaml as _yaml
+
+    mgr = _torc(request)
+    try:
+        target = mgr.get_target(body.target)
+    except KeyError:
+        target = ComputeTarget(name=body.target, kind="local", work_dir=str(mgr.runs_dir / "preview"))
+    try:
+        built = build_yaml_recipe_workflow(
+            recipe_name,
+            body.params,
+            target,
+            data_dir=mgr.data_dir,
+            run_id="preview",
+        )
+        return make_response({
+            "workflow_name": built.workflow_name,
+            "target_project": built.target_project,
+            "target_scenario": built.target_scenario,
+            "output_dir": built.output_dir,
+            "torc_spec": built.torc_spec,
+            "torc_yaml": _yaml.safe_dump(built.torc_spec, sort_keys=False),
+            "metadata": built.metadata,
+        })
+    except KeyError as e:
+        raise HTTPException(404, str(e))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+# ---------------------------------------------------------------------------
+# Semantic Bulk DuckDB Catalog (gs_bulk.scenarios)
+# ---------------------------------------------------------------------------
+
+
+class RegisterBulkScenarioBody(BaseModel):
+    project: str
+    system_id: str
+    scenario: str
+    tables: dict[str, str] = Field(default_factory=dict)
+    source_dir: str | None = None
+    system_dir: str | None = None
+    system_display_name: str | None = None
+    scenario_display_name: str | None = None
+    stage: str | None = None
+    domain: str = "bulk"
+    series_kind: str = "simulation"
+    approach: str | None = None
+    quantile: str = "deterministic"
+    producer: str = "r2x"
+    source_format: str = "geoparquet"
+    system_uri: str | None = None
+    location_id: str | None = None
+    weather_year: int | None = None
+    planning_year: int | None = None
+    torc_run_id: str | None = None
+    extra_artifacts: list[dict[str, Any]] = Field(default_factory=list)
+    load_sign: int = 1
+    storage_in_generation: bool = True
+    timezone: str = "UTC"
+    resolution_seconds: int | None = None
+    start_ts: str | None = None
+    end_ts: str | None = None
+    parent_scenario: str | None = None
+    lineage: dict[str, Any] = Field(default_factory=dict)
+
+
+class UpsertStorageRootBody(BaseModel):
+    location_id: str
+    kind: str = "local_fs"
+    host: str = "localhost"
+    root_uri: str
+    slurm_account: str | None = None
+    access_mode: str = "rw"
+
+
+def _bulk_catalog(request: Request) -> BulkCatalogManager:
+    cat = getattr(request.app.state, "bulk_catalog", None)
+    if cat is None:
+        raise HTTPException(503, "BulkCatalogManager is not initialized")
+    return cat
+
+
+@router.get("/api/bulk/scenarios")
+async def listBulkCatalogScenarios(
+    request: Request,
+    project: str | None = None,
+    _=Depends(require_api_key),
+):
+    cat = _bulk_catalog(request)
+    return make_response({"scenarios": cat.list_scenarios(project=project)})
+
+
+@router.post("/api/bulk/scenarios/register")
+async def registerBulkCatalogScenario(
+    body: RegisterBulkScenarioBody,
+    request: Request,
+    _=Depends(require_api_key),
+):
+    cat = _bulk_catalog(request)
+    duck = request.app.state.duckdb_engine
+    try:
+        entry = cat.register_scenario(
+            project=body.project,
+            system_id=body.system_id,
+            scenario=body.scenario,
+            tables=body.tables,
+            source_dir=body.source_dir,
+            system_dir=body.system_dir,
+            system_display_name=body.system_display_name,
+            scenario_display_name=body.scenario_display_name,
+            stage=body.stage,
+            domain=body.domain,
+            series_kind=body.series_kind,
+            approach=body.approach,
+            quantile=body.quantile,
+            producer=body.producer,
+            source_format=body.source_format,
+            system_uri=body.system_uri,
+            location_id=body.location_id,
+            weather_year=body.weather_year,
+            planning_year=body.planning_year,
+            torc_run_id=body.torc_run_id,
+            extra_artifacts=body.extra_artifacts,
+            load_sign=body.load_sign,
+            storage_in_generation=body.storage_in_generation,
+            timezone_name=body.timezone,
+            resolution_seconds=body.resolution_seconds,
+            start_ts=body.start_ts,
+            end_ts=body.end_ts,
+            parent_scenario=body.parent_scenario,
+            lineage=body.lineage,
+            conn=duck.conn,
+            duckdb_lock=duck.lock,
+        )
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    from routes.extensions import refresh_extension_runtime
+
+    for ext_name in list(request.app.state.extension_registry.keys()):
+        refresh_extension_runtime(request.app.state, ext_name)
+    return make_response(entry)
+
+
+@router.post("/api/bulk/scenarios/reload")
+async def reloadBulkCatalog(request: Request, _=Depends(require_api_key)):
+    cat = _bulk_catalog(request)
+    duck = request.app.state.duckdb_engine
+    cat.reload()
+    mounted = cat.mount_duckdb(duck.conn, duck.lock)
+    from routes.extensions import refresh_extension_runtime
+
+    for ext_name in list(request.app.state.extension_registry.keys()):
+        refresh_extension_runtime(request.app.state, ext_name)
+    return make_response({"scenarios": cat.list_scenarios(), "mounted_tables": len(mounted)})
+
+
+@router.delete("/api/bulk/scenarios/{project}/{scenario}")
+async def deleteBulkCatalogScenario(
+    project: str,
+    scenario: str,
+    request: Request,
+    _=Depends(require_api_key),
+):
+    cat = _bulk_catalog(request)
+    duck = request.app.state.duckdb_engine
+    removed = cat.unregister_scenario(project, scenario, conn=duck.conn, duckdb_lock=duck.lock)
+    if not removed:
+        raise HTTPException(404, f"Bulk scenario '{project}/{scenario}' not found")
+    from routes.extensions import refresh_extension_runtime
+
+    for ext_name in list(request.app.state.extension_registry.keys()):
+        refresh_extension_runtime(request.app.state, ext_name)
+    return make_response({"deleted": f"{project}/{scenario}"})
+
+
+@router.get("/api/catalog/locations")
+async def listCatalogLocations(request: Request, _=Depends(require_api_key)):
+    cat = _bulk_catalog(request)
+    return make_response({
+        "host_id": cat.host_id,
+        "storage_roots": cat.list_storage_roots(),
+    })
+
+
+@router.post("/api/catalog/locations")
+async def upsertCatalogLocation(
+    body: UpsertStorageRootBody,
+    request: Request,
+    _=Depends(require_api_key),
+):
+    cat = _bulk_catalog(request)
+    duck = request.app.state.duckdb_engine
+    try:
+        entry = cat.upsert_storage_root(
+            location_id=body.location_id,
+            kind=body.kind,
+            host=body.host,
+            root_uri=body.root_uri,
+            slurm_account=body.slurm_account,
+            access_mode=body.access_mode,
+        )
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    cat.mount_duckdb(duck.conn, duck.lock)
+    return make_response(entry)
+
+
+@router.get("/api/catalog/artifacts")
+async def listCatalogArtifacts(
+    request: Request,
+    project: str | None = None,
+    scenario: str | None = None,
+    role: str | None = None,
+    _=Depends(require_api_key),
+):
+    cat = _bulk_catalog(request)
+    return make_response({
+        "host_id": cat.host_id,
+        "artifacts": cat.list_artifacts(project=project, scenario=scenario, role=role),
+    })
 
 
 @router.post("/api/workflows/submit")

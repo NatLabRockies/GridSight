@@ -6,6 +6,7 @@ import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import QrCode2Icon from "@mui/icons-material/QrCode2";
 import StoryPicker from "../../controllers/StoryPicker.jsx";
 import StoryEditor from "../../story/StoryEditor.jsx";
+import BackendSwitcher from "./BackendSwitcher.jsx";
 import { openSyncedTab } from "../../../lib/stateBus.js";
 
 /**
@@ -103,6 +104,7 @@ export default function SidebarHeader({
         <QrCode2Icon sx={{ fontSize: 14 }} />
         <Typography variant="caption">Give control…</Typography>
       </Box>
+      <BackendSwitcher />
     </Box>
   );
 }

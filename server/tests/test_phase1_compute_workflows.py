@@ -556,3 +556,107 @@ def test_torc_one_click_install_workflow_submit_and_auto_refresh(client, tmp_pat
         ai_tools.TORC_MANAGER = orig_ai_mgr
         registry._extensions.pop("phase1-compute", None)
         registry._manifests.pop("phase1-compute", None)
+
+
+def test_composable_domains_and_ui_panels_end_to_end(client):
+    """Verify domain composition (domain / contributes_to_domain / overlay) and Capability.UI_PANELS."""
+    from gridsight.extensions import (
+        Capability,
+        ExtensionManifest,
+        GridSightExtensionBase,
+        UIPanelSpec,
+    )
+    from lib.ai.tools import execute_tool
+
+    class _BaseDistExt(GridSightExtensionBase):
+        def get_manifest(self):
+            return ExtensionManifest(
+                name="test-dist-base",
+                display_name="Distribution Base",
+                version="0.1.0",
+                capabilities=[Capability.DATA_PROVIDER],
+                domain="distribution",
+            )
+
+    class _ContribWidgetExt(GridSightExtensionBase):
+        def get_manifest(self):
+            return ExtensionManifest(
+                name="test-dist-sld",
+                display_name="SLD Widget",
+                version="0.1.0",
+                capabilities=[Capability.UI_PANELS],
+                contributes_to_domain="distribution",
+            )
+
+        def list_ui_panels(self, project=None, scenario=None):
+            return [
+                UIPanelSpec(
+                    name="sld",
+                    display_name="Straight-Line Diagram",
+                    icon="account_tree",
+                )
+            ]
+
+        def get_ui_panel_html(self, panel_name, params=None):
+            if panel_name != "sld":
+                raise KeyError(panel_name)
+            scen = (params or {}).get("scenario", "")
+            return f"<html><body>SLD:{scen}</body></html>".encode("utf-8"), "text/html; charset=utf-8"
+
+    class _OverlayExt(GridSightExtensionBase):
+        def get_manifest(self):
+            return ExtensionManifest(
+                name="test-eclipse-overlay",
+                display_name="2024 Eclipse",
+                version="0.1.0",
+                capabilities=[Capability.DATA_PROVIDER],
+                scope="overlay",
+            )
+
+    registry = client.app.state.extension_registry
+    engine = client.app.state.duckdb_engine
+    exts = [_BaseDistExt(), _ContribWidgetExt(), _OverlayExt()]
+    for e in exts:
+        m = e.get_manifest()
+        registry._extensions[m.name] = e
+        registry._manifests[m.name] = m
+
+    try:
+        # 1. Domain grouping endpoint + AI harness parity
+        r_dom = client.get("/api/extensions/domains", headers=AUTH_HEADERS)
+        assert r_dom.status_code == 200, r_dom.text
+        dom_data = r_dom.json()
+        dist_dom = next(d for d in dom_data["domains"] if d["domain"] == "distribution")
+        assert dist_dom["base"]["name"] == "test-dist-base"
+        assert any(c["name"] == "test-dist-sld" for c in dist_dom["contributors"])
+        assert any(o["name"] == "test-eclipse-overlay" for o in dom_data["overlays"])
+
+        ai_dom = json.loads(execute_tool("list_extension_domains", {}, engine, registry))
+        assert any(d["domain"] == "distribution" for d in ai_dom["domains"])
+
+        # 2. UI panels catalog + HTML serving + AI harness parity
+        r_panels = client.get("/api/extensions/ui-panels", headers=AUTH_HEADERS)
+        assert r_panels.status_code == 200, r_panels.text
+        assert any(
+            p["extension"] == "test-dist-sld" and p["name"] == "sld"
+            for p in r_panels.json()["panels"]
+        )
+
+        ai_panels = json.loads(execute_tool("list_ui_panels", {}, engine, registry))
+        assert any(p["name"] == "sld" for p in ai_panels["panels"])
+
+        r_html = client.get(
+            "/api/extensions/test-dist-sld/panels/sld",
+            params={"scenario": "smartds-2018"},
+            headers=AUTH_HEADERS,
+        )
+        assert r_html.status_code == 200
+        assert "SLD:smartds-2018" in r_html.text
+
+        r_404 = client.get("/api/extensions/test-dist-sld/panels/missing", headers=AUTH_HEADERS)
+        assert r_404.status_code == 404
+    finally:
+        for e in exts:
+            nm = e.get_manifest().name
+            registry._extensions.pop(nm, None)
+            registry._manifests.pop(nm, None)

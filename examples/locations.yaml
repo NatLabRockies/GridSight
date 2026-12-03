@@ -1,0 +1,26 @@
+# Git-checkable Storage Root Registry for GridSight (shared across team members).
+#
+# Logical `location_id` keys replace hardcoded machine paths in scenario catalogs
+# and manifests. Check this file into your project's GitHub/GHE repo (e.g. under
+# `project_context/locations.yaml`); teammates inherit shared HPC Lustre and S3
+# roots automatically while personal overrides live in `~/.gridsight/locations.yaml`.
+
+storage_roots:
+  local_data:
+    kind: local_fs
+    host: localhost
+    root_uri: "${GRIDSIGHT_DATA_DIR}"
+    access_mode: rw
+
+  gila_cats_alloc:
+    kind: hpc_lustre
+    host: gila
+    root_uri: "/projects/${GRIDSIGHT_GILA_ALLOC:-cats}/gridsight"
+    slurm_account: "${GRIDSIGHT_GILA_ALLOC:-cats}"
+    access_mode: rw
+
+  gila_scratch:
+    kind: hpc_lustre
+    host: gila
+    root_uri: "/scratch/${USER}/gridsight_runs"
+    access_mode: rw

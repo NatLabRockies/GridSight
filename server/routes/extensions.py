@@ -117,6 +117,12 @@ async def listExtensions(request: Request, session: Session = Depends(db.get_db_
         state = prefs.get(m.name, "enabled")
         if state == "hidden":
             continue
+        ui_panels = []
+        if ext and Capability.UI_PANELS in m.capabilities:
+            try:
+                ui_panels = [asdict(p) for p in ext.list_ui_panels()]
+            except Exception:
+                logger.warning("list_ui_panels failed for %s", m.name)
         result.append({
             "name": m.name,
             "display_name": m.display_name,
@@ -126,8 +132,59 @@ async def listExtensions(request: Request, session: Session = Depends(db.get_db_
             "icon": _resolve_icon(registry, m),
             "projects": projects,
             "state": state,
+            "domain": getattr(m, "domain", None),
+            "contributes_to_domain": getattr(m, "contributes_to_domain", None),
+            "scope": getattr(m, "scope", "project") or "project",
+            "ui_panels": ui_panels,
         })
     return make_response(result)
+
+
+@router.get("/api/extensions/domains")
+async def listExtensionDomains(request: Request, _=Depends(require_api_key)):
+    registry: ExtensionRegistry = request.app.state.extension_registry
+    return make_response(registry.list_domains())
+
+
+@router.get("/api/extensions/ui-panels")
+async def listAllUiPanels(
+    request: Request,
+    project: str | None = None,
+    scenario: str | None = None,
+    _=Depends(require_api_key),
+):
+    registry: ExtensionRegistry = request.app.state.extension_registry
+    return make_response({"panels": registry.list_ui_panels(project=project, scenario=scenario)})
+
+
+def _collect_systems(registry: ExtensionRegistry, project: str | None = None) -> list[dict]:
+    systems: list[dict] = []
+    for m in registry.list_manifests():
+        ext = registry.get(m.name)
+        if ext is None or not hasattr(ext, "list_systems"):
+            continue
+        try:
+            for sys_obj in ext.list_systems(project=project):
+                d = asdict(sys_obj)
+                d["extension"] = m.name
+                systems.append(d)
+        except Exception:
+            logger.warning("list_systems failed for %s", m.name)
+    return systems
+
+
+@router.get("/api/systems")
+async def listAllSystems(request: Request, _=Depends(require_api_key)):
+    """List all loadable QA'd physical Systems across enabled extensions."""
+    registry: ExtensionRegistry = request.app.state.extension_registry
+    return make_response({"systems": _collect_systems(registry, project=None)})
+
+
+@router.get("/api/projects/{project}/systems")
+async def listProjectSystems(project: str, request: Request, _=Depends(require_api_key)):
+    """List physical Systems belonging to a specific project."""
+    registry: ExtensionRegistry = request.app.state.extension_registry
+    return make_response({"project": project, "systems": _collect_systems(registry, project=project)})
 
 
 @router.get("/api/extensions/preferences")
@@ -286,7 +343,10 @@ async def streamExtensionPartition(ext_name: str, ref: str, date_str: str, reque
         adapter: ExtensionStorageAdapter = request.app.state.extension_storage
         parquet_bytes = adapter.get_dataset_partition_bytes(ext_name, ref, date_str)
 
-        table = pq.read_table(io.BytesIO(parquet_bytes))
+        try:
+            table = pq.read_table(io.BytesIO(parquet_bytes))
+        except Exception:
+            table = pa.ipc.open_file(io.BytesIO(parquet_bytes)).read_all()
         buf = io.BytesIO()
         writer = pa.ipc.new_stream(buf, table.schema)
         writer.write_table(table)
@@ -926,3 +986,44 @@ async def getExtensionIcon(ext_name: str, request: Request, _=Depends(require_ap
     if data is None:
         raise HTTPException(404, "No icon asset")
     return Response(content=data, media_type="image/svg+xml")
+
+
+@router.get("/api/extensions/{ext_name}/panels")
+async def listExtensionUiPanels(
+    ext_name: str,
+    request: Request,
+    project: str | None = None,
+    scenario: str | None = None,
+    _=Depends(require_api_key),
+):
+    registry: ExtensionRegistry = request.app.state.extension_registry
+    ext = registry.get(ext_name)
+    if not ext:
+        raise HTTPException(404, f"Extension {ext_name} not found")
+    panels = [asdict(p) for p in ext.list_ui_panels(project=project, scenario=scenario)]
+    return make_response({"extension": ext_name, "panels": panels})
+
+
+@router.get("/api/extensions/{ext_name}/panels/{panel_name}")
+async def getExtensionUiPanelHtml(
+    ext_name: str,
+    panel_name: str,
+    request: Request,
+    _=Depends(require_api_key),
+):
+    registry: ExtensionRegistry = request.app.state.extension_registry
+    ext = registry.get(ext_name)
+    if not ext:
+        raise HTTPException(404, f"Extension {ext_name} not found")
+    params = dict(request.query_params)
+    try:
+        body, content_type = ext.get_ui_panel_html(panel_name, params=params)
+    except NotImplementedError:
+        raise HTTPException(501, f"Extension {ext_name} does not implement UI panels")
+    except KeyError:
+        raise HTTPException(404, f"UI panel {panel_name} not found in extension {ext_name}")
+    return Response(
+        content=body,
+        media_type=content_type or "text/html; charset=utf-8",
+        headers={"Cache-Control": "no-store"},
+    )

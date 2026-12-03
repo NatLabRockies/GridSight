@@ -7,29 +7,9 @@ import {
 } from '../lib/loaders.js';
 import { buildDataIndex } from '../lib/layer_generators.js';
 import { isAbortError } from '../lib/requestControl.js';
+import { scenarioScopedLayers } from '../lib/extensionDomains.js';
 
-// Scope the loaded layer set to the active selection. `/api/layers/all` returns
-// every layer across every project+scenario, so without this a multi-project /
-// multi-scenario extension (e.g. Grid, which has Demo/Base, Demo/test AND
-// test/test) would load every combination at once. Rule: the ACTIVE extension
-// (the one owning the current project) shows only its selected project+scenario;
-// OTHER extensions pass through with their own layers (multi-extension
-// coexistence). Layer entries carry `.project`/`.scenario`/`.source_extension`
-// from getAllLayers.
-export function scenarioScopedLayers(layers, scenarioState, activeExtName) {
-  const proj = scenarioState?.project;
-  const scen = scenarioState?.scenario;
-  if (!proj || !scen || !Array.isArray(layers)) return layers;
-  return layers.filter((l) => {
-    const ext = l.source_extension || l.extension_name;
-    if (activeExtName && ext) {
-      // Active extension → only its selected project+scenario; others pass.
-      return ext !== activeExtName || (l.project === proj && l.scenario === scen);
-    }
-    // Unknown active extension → scope by project only (previous behavior).
-    return l.project !== proj || !l.scenario || l.scenario === scen;
-  });
-}
+export { scenarioScopedLayers };
 
 export function useScenarioLayerSync({
   scenarioState,
@@ -159,7 +139,10 @@ export function useScenarioLayerSync({
     const activeExtName = extensions.find(
       (e) => (e.projects || []).includes(scenarioState.project),
     )?.name;
-    layers = scenarioScopedLayers(layers, scenarioState, activeExtName);
+    const overlayExtNames = new Set(
+      extensions.filter((e) => e.scope === 'overlay').map((e) => e.name),
+    );
+    layers = scenarioScopedLayers(layers, scenarioState, activeExtName, overlayExtNames);
     // Stale-write guard. When `scenarioGen` is supplied, every async
     // continuation below checks `scenarioGenRef.current` against it and
     // bails when the user has navigated to a different scenario. When

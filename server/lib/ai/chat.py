@@ -68,6 +68,7 @@ def build_system_prompt(
     webgpu_available: bool = False,
     db: Any = None,
     active_extensions: list[str] | None = None,
+    active_project: str | None = None,
     active_story_id: int | None = None,
     active_perspective_id: int | None = None,
     visible_layer_ids: list[int] | None = None,
@@ -523,6 +524,15 @@ def build_system_prompt(
         db, story_id=active_story_id, perspective_id=active_perspective_id,
     ))
 
+    # Project-scoped context (PROJECT.md, scripts/, sql/, skills/, isolated memory.json).
+    # Only the active project's context is mounted; switching projects unloads it cleanly.
+    if active_project:
+        from lib.project_context import PROJECT_CONTEXT_MANAGER
+
+        proj_block = PROJECT_CONTEXT_MANAGER.render_prompt_section(active_project)
+        if proj_block:
+            parts.append(proj_block)
+
     # User instructions come last so they read as the most recent, most
     # specific guidance. Appended rather than replacing the assembled prompt:
     # the tool contracts, data catalog and live view state above are what make
@@ -549,6 +559,7 @@ async def chat_stream(
     webgpu_available: bool = False,
     db: Any = None,
     active_extensions: list[str] | None = None,
+    active_project: str | None = None,
     active_story_id: int | None = None,
     active_perspective_id: int | None = None,
     visible_layer_ids: list[int] | None = None,
@@ -600,6 +611,7 @@ async def chat_stream(
     chat_ctx = ChatContext(
         conversation_id=conversation_id,
         ai_model=model,
+        active_project=active_project,
         autonomous=autonomous,
         max_workflow_runs=effective_max_wf,
     )
@@ -621,6 +633,7 @@ async def chat_stream(
         registry, duckdb_engine,
         webgpu_available=webgpu_available, db=db,
         active_extensions=active_extensions,
+        active_project=active_project,
         active_story_id=active_story_id,
         active_perspective_id=active_perspective_id,
         visible_layer_ids=visible_layer_ids,

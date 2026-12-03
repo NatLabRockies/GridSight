@@ -1,0 +1,57 @@
+name: gat-ingest-pcm
+display_name: "GAT Native PCM Ingest (Sienna H5 / PLEXOS ZIP)"
+domain: bulk
+category: gat
+description: "Use GAT's native Sienna (.h5) or PLEXOS (.zip) reader to extract lossless long-format Parquet tables and register them into gs_bulk.scenarios without mutating signs."
+target_project: "{{project}}"
+target_scenario: "{{scenario}}"
+output_dir: "{{work_dir}}/parquet_out"
+parameters:
+  - name: project
+    label: Project
+    type: string
+    required: true
+  - name: system_id
+    label: System ID
+    type: string
+    required: true
+  - name: scenario
+    label: Scenario
+    type: string
+    required: true
+  - name: handler
+    label: Source Handler
+    type: string
+    default: "sienna"
+    choices: ["sienna", "plexos"]
+  - name: system_path
+    label: System Path (PSY JSON / Infrasys DB / PLEXOS XML)
+    type: string
+    required: true
+  - name: simulation_path
+    label: Simulation Output Path (.h5 or .zip)
+    type: string
+    required: true
+  - name: load_sign
+    label: Raw Load Sign Convention
+    type: integer
+    default: -1
+    choices: [-1, 1]
+    description: "Metadata only (never mutates stored values): -1 for raw Sienna negative load, +1 for positive demand"
+  - name: timezone
+    label: Timezone
+    type: string
+    default: "UTC"
+  - name: gat_bin
+    label: GAT CLI
+    type: string
+    default: "gat"
+torc:
+  name: "gat-ingest-{{project}}-{{scenario}}"
+  description: "Lossless GAT ingest of {{handler}} outputs into Semantic Bulk Contract v1"
+  jobs:
+    - name: gat_extract_parquet
+      command: "{{gat_bin}} export-tidy --handler {{handler}} --system {{system_path}} --simulation {{simulation_path}} --output-dir {{work_dir}}/parquet_out"
+    - name: register_bulk_scenario
+      depends_on: [gat_extract_parquet]
+      command: "PYTHONPATH={{server_dir}} {{gridsight_python}} -m lib.bulk_catalog register --data-dir {{data_dir}} --project {{project}} --system-id {{system_id}} --scenario {{scenario}} --source-dir {{work_dir}}/parquet_out --stage solved --producer {{handler}} --source-format {{handler}}_h5 --system-uri {{system_path}} --load-sign {{load_sign}} --timezone {{timezone}}"

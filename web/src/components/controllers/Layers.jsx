@@ -9,6 +9,14 @@ import AddLayerDialog from "./AddLayerDialog.jsx";
 import { useConfirm } from "../../lib/dialogs.jsx";
 import VisibilityIcon from "@mui/icons-material/Visibility";
 import VisibilityOffIcon from "@mui/icons-material/VisibilityOff";
+import AdsClickIcon from "@mui/icons-material/AdsClick";
+import ChatBubbleOutlineIcon from "@mui/icons-material/ChatBubbleOutline";
+import SpeakerNotesOffIcon from "@mui/icons-material/SpeakerNotesOff";
+import {
+  TOOLTIP_MODE_META,
+  nextTooltipMode,
+  resolveLayerTooltipMode,
+} from "../../lib/tooltipMode.js";
 import LockIcon from "@mui/icons-material/Lock";
 import LockOpenIcon from "@mui/icons-material/LockOpen";
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
@@ -192,51 +200,66 @@ export default function LayerFactory({
                       </Tooltip>
                     );
                   })}
-                  {/* Sub-toggles for GeneratorLayer (gen / cap / curt visibility).
-                      Curtailment chip is gated on `curtailmentApplicable` so
-                      it's hidden from layers where it's meaningless (e.g.
-                      thermal generators don't curtail in the dispatch sense). */}
+                  {/* Stage-gated sub-toggles for GeneratorLayer:
+                      - Static System (no timeseries): only C (Capacity)
+                      - Prep (Availability only): A (Availability) + C (Capacity)
+                      - Solved PCM (Dispatch + Availability): G (Dispatch) + A (Availability outer) + X (Curtailment) */}
                   {layer.deck_layer_type === 'GeneratorLayer' && (() => {
                     const cur = genericLayerLocalStyle?.[layer.id] ?? {};
-                    const genOn  = cur.generationVisible  ?? true;
+                    const hasPrimaryTs = Boolean(layer.dataset_id || layer.dataset_ref || (layer.datasets && layer.datasets.length > 0));
+                    const genApplicable = cur.generationApplicable ?? hasPrimaryTs;
+                    const capApplicable = cur.capacityApplicable ?? true;
+                    const genOn  = cur.generationVisible  ?? genApplicable;
                     const capOn  = cur.capacityVisible    ?? true;
                     const curtOn = cur.curtailmentVisible ?? false;
                     const curtApplicable = cur.curtailmentApplicable === true;
+                    const genLabel = cur.generationChipLabel || "G";
+                    const genTitle = cur.generationChipTitle || "Generation";
+                    const capLabel = cur.capacityChipLabel || "C";
+                    const capTitle = cur.capacityChipTitle || "Capacity";
+                    const failedApplicable = cur.failedFilterApplicable === true;
+                    const failedCount = cur.failedCount ?? 0;
+                    const failedFilterOn =
+                      cur.filterProperty === "ssc_status" &&
+                      Array.isArray(cur.filterCategories) &&
+                      cur.filterCategories.includes("failed");
                     return (
                       <>
-                        <Tooltip title={`Generation: ${genOn ? "shown" : "hidden"}`}>
-                          <Chip
-                            label="G"
-                            size="small"
-                            color={genOn ? "primary" : "default"}
-                            variant={genOn ? "filled" : "outlined"}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onGenericLayerLocalStyleChange?.(layer.id, { ...cur, generationVisible: !genOn });
-                            }}
-                            sx={{ ml: 0.5, height: 22, '& .MuiChip-label': { px: 1, fontSize: 11 } }}
-                          />
-                        </Tooltip>
-                        <Tooltip title={`Capacity: ${capOn ? "shown" : "hidden"}`}>
-                          <Chip
-                            label="C"
-                            size="small"
-                            color={capOn ? "secondary" : "default"}
-                            variant={capOn ? "filled" : "outlined"}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onGenericLayerLocalStyleChange?.(layer.id, { ...cur, capacityVisible: !capOn });
-                            }}
-                            sx={{ ml: 0.5, height: 22, '& .MuiChip-label': { px: 1, fontSize: 11 } }}
-                          />
-                        </Tooltip>
+                        {genApplicable && (
+                          <Tooltip title={`${genTitle}: ${genOn ? "shown" : "hidden"}`}>
+                            <Chip
+                              label={genLabel}
+                              size="small"
+                              color={genOn ? "primary" : "default"}
+                              variant={genOn ? "filled" : "outlined"}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onGenericLayerLocalStyleChange?.(layer.id, { ...cur, generationVisible: !genOn });
+                              }}
+                              sx={{ ml: 0.5, height: 22, '& .MuiChip-label': { px: 1, fontSize: 11 } }}
+                            />
+                          </Tooltip>
+                        )}
+                        {capApplicable && (
+                          <Tooltip title={`${capTitle}: ${capOn ? "shown" : "hidden"}`}>
+                            <Chip
+                              label={capLabel}
+                              size="small"
+                              color={capOn ? "secondary" : "default"}
+                              variant={capOn ? "filled" : "outlined"}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onGenericLayerLocalStyleChange?.(layer.id, { ...cur, capacityVisible: !capOn });
+                              }}
+                              sx={{ ml: 0.5, height: 22, '& .MuiChip-label': { px: 1, fontSize: 11 } }}
+                            />
+                          </Tooltip>
+                        )}
                         {curtApplicable && (
-                          <Tooltip title={`Curtailment (capacity − generation as a grey band): ${curtOn ? "shown" : "hidden"}`}>
+                          <Tooltip title={`Curtailment (availability − dispatch as a grey band): ${curtOn ? "shown" : "hidden"}`}>
                             <Chip
                               label="X"
                               size="small"
-                              // Neutral chip color so the visual hints at the
-                              // grey band the toggle produces in the layer.
                               color="default"
                               variant={curtOn ? "filled" : "outlined"}
                               onClick={(e) => {
@@ -251,7 +274,125 @@ export default function LayerFactory({
                             />
                           </Tooltip>
                         )}
+                        {failedApplicable && (
+                          <Tooltip title={failedFilterOn ? "Showing only failed r2x-ssc sites (click to show all generators)" : `Filter to ${failedCount} failed r2x-ssc site(s)`}>
+                            <Chip
+                              label={failedCount > 0 ? `Failed (${failedCount})` : "Failed"}
+                              size="small"
+                              color="error"
+                              variant={failedFilterOn ? "filled" : "outlined"}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onGenericLayerLocalStyleChange?.(layer.id, {
+                                  ...cur,
+                                  filterProperty: failedFilterOn ? null : "ssc_status",
+                                  filterCategories: failedFilterOn ? [] : ["failed"],
+                                });
+                              }}
+                              sx={{ ml: 0.5, height: 22, '& .MuiChip-label': { px: 0.75, fontSize: 10.5 } }}
+                            />
+                          </Tooltip>
+                        )}
                       </>
+                    );
+                  })()}
+                  {/* Stage-gated Flow / Voltage-Class / Capacity chips for TransmissionLayer:
+                      - Static System & Prep (no flow dataset): kV (Voltage Class) + C (Thermal Capacity)
+                      - Solved PCM (has flow dataset): F (Solved Flow & Loading) + kV + C */}
+                  {layer.deck_layer_type === 'TransmissionLayer' && (() => {
+                    const cur = genericLayerLocalStyle?.[layer.id] ?? {};
+                    const hasFlowTs = Boolean(layer.dataset_id || layer.dataset_ref || (layer.datasets && layer.datasets.length > 0));
+                    const flowApplicable = cur.flowApplicable ?? hasFlowTs;
+                    const mode = cur.displayMode || (flowApplicable ? 'flow' : 'capacity');
+                    const colorProp = cur.colorProperty ?? null;
+                    const isFlow = flowApplicable && mode === 'flow';
+                    const isKv = mode === 'capacity' && Boolean(colorProp);
+                    const isCap = mode === 'capacity' && !colorProp;
+                    const kvProp = cur.voltageColorProperty || 'voltage_class';
+                    return (
+                      <>
+                        {flowApplicable && (
+                          <Tooltip title="Solved Line Flow & Loading %">
+                            <Chip
+                              label="F"
+                              size="small"
+                              color={isFlow ? "primary" : "default"}
+                              variant={isFlow ? "filled" : "outlined"}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onGenericLayerLocalStyleChange?.(layer.id, { ...cur, displayMode: 'flow' });
+                              }}
+                              sx={{ ml: 0.5, height: 22, '& .MuiChip-label': { px: 0.9, fontSize: 11 } }}
+                            />
+                          </Tooltip>
+                        )}
+                        <Tooltip title="Color by Voltage Category (kV)">
+                          <Chip
+                            label="kV"
+                            size="small"
+                            color={isKv ? "secondary" : "default"}
+                            variant={isKv ? "filled" : "outlined"}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onGenericLayerLocalStyleChange?.(layer.id, {
+                                ...cur,
+                                displayMode: 'capacity',
+                                colorProperty: kvProp,
+                              });
+                            }}
+                            sx={{ ml: 0.5, height: 22, '& .MuiChip-label': { px: 0.75, fontSize: 10.5 } }}
+                          />
+                        </Tooltip>
+                        <Tooltip title="Thermal Capacity (MVA rating)">
+                          <Chip
+                            label="C"
+                            size="small"
+                            color={isCap ? "info" : "default"}
+                            variant={isCap ? "filled" : "outlined"}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onGenericLayerLocalStyleChange?.(layer.id, {
+                                ...cur,
+                                displayMode: 'capacity',
+                                colorProperty: null,
+                              });
+                            }}
+                            sx={{ ml: 0.5, height: 22, '& .MuiChip-label': { px: 0.9, fontSize: 11 } }}
+                          />
+                        </Tooltip>
+                      </>
+                    );
+                  })()}
+                  {/* Per-layer 3-state Tooltip Mode toggle: Hover+Click -> Click Only -> Off */}
+                  {(() => {
+                    const cur = genericLayerLocalStyle?.[layer.id] ?? {};
+                    const tipMode = resolveLayerTooltipMode(cur);
+                    const meta = TOOLTIP_MODE_META[tipMode];
+                    const tipIcon =
+                      tipMode === "hover+click"
+                        ? <ChatBubbleOutlineIcon fontSize="small" />
+                        : tipMode === "click-only"
+                          ? <AdsClickIcon fontSize="small" />
+                          : <SpeakerNotesOffIcon fontSize="small" />;
+                    return (
+                      <Tooltip title={`Tooltips: ${meta.label} (${meta.nextHint})`}>
+                        <IconButton
+                          size="small"
+                          color={tipMode === "click-only" ? "info" : tipMode === "hover+click" ? "primary" : "default"}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            const nextMode = nextTooltipMode(tipMode);
+                            const targets = groupMembersList ?? [layer];
+                            for (const m of targets) {
+                              const mCur = genericLayerLocalStyle?.[m.id] ?? {};
+                              onGenericLayerLocalStyleChange?.(m.id, { ...mCur, tooltipMode: nextMode });
+                            }
+                          }}
+                          sx={{ opacity: tipMode === "off" ? 0.35 : 0.85, ml: 0.5 }}
+                        >
+                          {tipIcon}
+                        </IconButton>
+                      </Tooltip>
                     );
                   })()}
                   <IconButton

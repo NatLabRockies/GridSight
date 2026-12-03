@@ -18,6 +18,7 @@ from .models import (
     ExtensionManifest,
     ExtensionProject,
     ExtensionScenario,
+    ExtensionSystem,
     ExtensionToolSpec,
     FileUploadSpec,
     GeometryDescriptor,
@@ -25,6 +26,7 @@ from .models import (
     GraphTopologyDescriptor,
     LayerDefinition,
     PreviewResult,
+    UIPanelSpec,
     UploadResult,
     WorkflowBuildResult,
     WorkflowTemplate,
@@ -64,6 +66,10 @@ class GridSightExtensionBase(ABC):
     # -- Discovery --
 
     def list_projects(self) -> list[ExtensionProject]:
+        return []
+
+    def list_systems(self, project: str | None = None) -> list[ExtensionSystem]:
+        """Return loadable physical Systems for ``project`` (or all if None)."""
         return []
 
     def list_scenarios(self, project: str) -> list[ExtensionScenario]:
@@ -469,6 +475,25 @@ class GridSightExtensionBase(ABC):
 
     def call_tool(self, tool_name: str, arguments: dict[str, Any]) -> Any:
         """Execute a tool previously declared in :meth:`list_tools`."""
+        raise NotImplementedError
+
+    # -- Sandboxed external UI panels (Capability.UI_PANELS) --
+
+    def list_ui_panels(
+        self, project: str | None = None, scenario: str | None = None
+    ) -> list[UIPanelSpec]:
+        """Return custom UI panels/widgets offered by this extension.
+
+        Extensions declaring ``Capability.UI_PANELS`` override this and
+        :meth:`get_ui_panel_html`. GridSight renders each panel inside a
+        sandboxed ``<iframe>`` with a bidirectional ``postMessage`` bridge.
+        """
+        return []
+
+    def get_ui_panel_html(
+        self, panel_name: str, params: dict[str, Any] | None = None
+    ) -> tuple[bytes, str]:
+        """Return ``(body_bytes, content_type)`` for a declared UI panel."""
         raise NotImplementedError
 
     # -- Lifecycle --

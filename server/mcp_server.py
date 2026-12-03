@@ -512,6 +512,27 @@ def cancel_workflow_run(run_id: str) -> dict:
 
 
 @mcp.tool()
+def list_extension_domains() -> dict:
+    """List loaded extensions grouped by composable domain (base + contributors) and overlays."""
+    r = _call("get", "/api/extensions/domains")
+    r.raise_for_status()
+    return r.json()
+
+
+@mcp.tool()
+def list_ui_panels(project: str = "", scenario: str = "") -> dict:
+    """List sandboxed UI panels/widgets declared by extensions (Capability.UI_PANELS)."""
+    params = {}
+    if project:
+        params["project"] = project
+    if scenario:
+        params["scenario"] = scenario
+    r = _call("get", "/api/extensions/ui-panels", params=params or None)
+    r.raise_for_status()
+    return r.json()
+
+
+@mcp.tool()
 def list_extension_tools(extension: str = "") -> dict:
     """List domain-specific tools declared by extensions (Capability.TOOLS)."""
     params = {"extension": extension} if extension else None
@@ -1929,27 +1950,23 @@ def save_memory(
     content: dict,
     memory_type: str = "insight",
     tags: list[str] | None = None,
+    project: str = "",
 ) -> str:
     """Save a reusable artifact (a SQL query, chart spec, or insight) to GridSight's
     memory so future agent sessions can find and reuse it.
 
-    Use this to record what worked — e.g. a SQL query that produced a good chart,
-    or an analytical insight — with searchable tags.
-
-    Args:
-        name:        Short descriptive name
-        description: What it is and when to reuse it
-        content:     The artifact payload, e.g. {"sql": "SELECT ..."} or {"note": "..."}
-        memory_type: "chart" | "query" | "insight" | "perspective_ref" | "story_ref"
-        tags:        Tags for later search (e.g. ["texas", "electricity", "trend"])
+    Pass ``project`` to partition the memory strictly inside that project's
+    ``project_context/memory.json`` so it never leaks into other projects.
     """
-    body = {
+    body: dict[str, Any] = {
         "name": name,
         "description": description,
         "memory_type": memory_type,
         "content": content,
         "tags": tags or [],
     }
+    if project:
+        body["project"] = project
     r = _call("post", "/api/memory", json=body)
     r.raise_for_status()
     data = r.json()
@@ -1959,24 +1976,87 @@ def save_memory(
 
 
 @mcp.tool()
-def search_memory(query: str, memory_type: str = "", limit: int = 10) -> list[dict]:
+def search_memory(
+    query: str = "",
+    memory_type: str = "",
+    project: str = "",
+    limit: int = 10,
+) -> list[dict]:
     """Search GridSight's memory for previously saved artifacts (queries, charts,
-    insights) — call this to reuse approaches that worked in earlier sessions.
-
-    Args:
-        query:       Text to match against names, descriptions, and tags
-        memory_type: Optional filter — "chart" | "query" | "insight" | etc.
-        limit:       Max results (default 10)
+    insights). Pass ``project`` to search strictly within that project's isolated memory.
     """
     params: dict = {"query": query, "limit": limit}
     if memory_type:
         params["memory_type"] = memory_type
+    if project:
+        params["project"] = project
     r = _call("get", "/api/memory/search", params=params)
     r.raise_for_status()
     data = r.json()
     if isinstance(data, dict) and "error" in data:
         return [{"error": data["error"]}]
     return data if isinstance(data, list) else [data]
+
+
+@mcp.tool()
+def get_project_context(project: str, include_memory: bool = True) -> dict:
+    """Return a project's isolated ``project_context/`` brief (PROJECT.md),
+    available scripts/, sql/, skills/ files, and project-scoped memories."""
+    r = _call(
+        "get",
+        f"/api/projects/{project}/context",
+        params={"include_memory": str(include_memory).lower()},
+    )
+    r.raise_for_status()
+    return r.json()
+
+
+@mcp.tool()
+def read_project_context_file(
+    project: str,
+    category: str = "brief",
+    filename: str = "PROJECT.md",
+) -> dict:
+    """Read a file inside a project's isolated ``project_context/`` directory
+    (category: 'brief' | 'scripts' | 'sql' | 'skills')."""
+    r = _call(
+        "get",
+        f"/api/projects/{project}/context/file",
+        params={"category": category, "filename": filename},
+    )
+    r.raise_for_status()
+    return r.json()
+
+
+@mcp.tool()
+def write_project_context_file(
+    project: str,
+    category: str,
+    filename: str,
+    content: str,
+) -> dict:
+    """Create or update PROJECT.md or a file inside scripts/, sql/, or skills/
+    for a specific project."""
+    r = _call(
+        "put",
+        f"/api/projects/{project}/context/file",
+        json={"category": category, "filename": filename, "content": content},
+    )
+    r.raise_for_status()
+    return r.json()
+
+
+@mcp.tool()
+def link_project_workspace(project: str, path: str) -> dict:
+    """Link a GridSight project slug to an external GitHub/GHE repo's
+    ``project_context/`` directory so teammates and agents share context via Git."""
+    r = _call(
+        "post",
+        f"/api/projects/{project}/context/link",
+        json={"path": path},
+    )
+    r.raise_for_status()
+    return r.json()
 
 
 if __name__ == "__main__":

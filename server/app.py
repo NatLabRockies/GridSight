@@ -79,6 +79,7 @@ from lib.extensions.registry import ExtensionRegistry  # noqa: E402
 from lib.extensions.duckdb_engine import DuckDBEngine  # noqa: E402
 from lib.extensions.storage_adapter import ExtensionStorageAdapter  # noqa: E402
 from lib.compute import TorcManager  # noqa: E402
+from lib.bulk_catalog import BulkCatalogManager  # noqa: E402
 from lib.lineage import LineageManager  # noqa: E402
 from lib.internal import sync_extension_data, seed_metadata_descriptions  # noqa: E402
 
@@ -104,6 +105,15 @@ async def lifespan(app: FastAPI):
     lineage_manager = LineageManager(get_session=db.get_session)
 
     data_dir = os.environ.get("DATA_DIR", "./data")
+    # Mount Semantic Bulk DuckDB Catalog (gs_bulk.scenarios + bulk_* views)
+    # BEFORE extensions load so extensions like GAT discover all registered
+    # bulk scenarios at startup.
+    bulk_catalog = BulkCatalogManager(data_dir=data_dir)
+    try:
+        bulk_catalog.mount_duckdb(duckdb_engine.conn, duckdb_engine.lock)
+    except Exception:
+        logger.warning("Failed to mount Semantic Bulk DuckDB catalog", exc_info=True)
+    app.state.bulk_catalog = bulk_catalog
     ext_config: dict = {}
     cfg_path = os.environ.get("GRIDSIGHT_EXTENSION_CONFIG") or os.path.join(
         data_dir, "extensions_config.json"
