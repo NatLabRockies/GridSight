@@ -48,6 +48,7 @@ class SpatialDeltaBody(BaseModel):
     alignment: str = "summary"      # exact | day_of_year | sun_sat_window | summary
     agg_mode: str = "mean"          # timestamp | mean | peak | sum
     step_index: int = 0
+    include_geometry: bool = True
 
 
 class EntitySeriesBody(BaseModel):
@@ -127,6 +128,7 @@ async def getComparisonSpatialDelta(
             alignment=body.alignment,
             agg_mode=body.agg_mode,
             step_index=body.step_index,
+            include_geometry=body.include_geometry,
         )
         return make_response(result)
     except KeyError as e:

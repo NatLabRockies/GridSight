@@ -73,14 +73,20 @@ describe("compareStyling 4-flavor delta engine", () => {
     expect(out.slots[0].window_preset).toBe("peak_load_week");
   });
 
-  it("hides added assets in Baseline A raw view and retired assets in Target B raw view", () => {
+  it("hides added/retired assets and nighttime zero-output solar cleanly in raw view", () => {
     expect(rawFeatureColor({ lifecycle: "added", val_a: 0, val_b: 50 }, { valueField: "val_a" })[3]).toBe(0);
     expect(rawFeatureColor({ lifecycle: "retired", val_a: 50, val_b: 0 }, { valueField: "val_b" })[3]).toBe(0);
     expect(rawGeneratorRadius({ lifecycle: "added" }, { valueField: "val_a" })).toBe(0);
     expect(rawLineWidth({ lifecycle: "retired" }, { valueField: "val_b" })).toBe(0);
-    const active = rawFeatureColor({ lifecycle: "common", display_group: "PV", val_b: 100 }, { valueField: "val_b", maxRef: 100 });
-    expect(active.slice(0, 3)).toEqual([255, 201, 3]);
-    expect(active[3]).toBe(255);
+    // Nighttime solar (val = 0 MW) must be fully transparent with 0 radius (no dim dot)
+    const nightSolar = rawFeatureColor({ lifecycle: "common", display_group: "PV", val_b: 0, capacity_mw: 200 }, { valueField: "val_b" });
+    expect(nightSolar[3]).toBe(0);
+    expect(rawGeneratorRadius({ lifecycle: "common", display_group: "PV", val_b: 0, capacity_mw: 200 }, { valueField: "val_b" })).toBe(0);
+    // Daytime active solar renders crisp PV yellow at steady opacity
+    const daySolar = rawFeatureColor({ lifecycle: "common", display_group: "PV", val_b: 100 }, { valueField: "val_b" });
+    expect(daySolar.slice(0, 3)).toEqual([255, 201, 3]);
+    expect(daySolar[3]).toBe(230);
+    expect(rawGeneratorRadius({ lifecycle: "common", display_group: "PV", val_b: 100 }, { valueField: "val_b" })).toBeGreaterThan(4);
   });
 
   it("round-trips ?compareSlot URL parameters and computes GeoJSON bounds", () => {

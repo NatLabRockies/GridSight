@@ -3,7 +3,7 @@ import { Box, CircularProgress, Paper, Typography } from "@mui/material";
 import { useTheme } from "@mui/material/styles";
 import MapView, { useControl } from "react-map-gl/maplibre";
 import { MapboxOverlay as DeckOverlay } from "@deck.gl/mapbox";
-import { GeoJsonLayer } from "@deck.gl/layers";
+import { GeoJsonLayer, PathLayer, ScatterplotLayer } from "@deck.gl/layers";
 import {
   deltaFeatureColor,
   deltaFeatureStroke,
@@ -15,20 +15,142 @@ import {
 } from "../../lib/compareStyling.js";
 import { useApplyDeckLayers } from "../../lib/useApplyDeckLayers.js";
 
+const EMPTY_ARR = [];
+const NO_DEPTH = { depthTest: false };
+const STATIC_GEN_CACHE = new WeakMap();
+const STATIC_TX_CACHE = new WeakMap();
+
+/**
+ * Extract reference-stable generator point items once per base FeatureCollection
+ * (matching GeneratorLayer.js). Largest plants sort first so smaller plants
+ * remain visible and pickable on top, and deck.gl keeps the same GPU vertex
+ * buffers across animation ticks so GPU transitions interpolate smoothly.
+ */
+function getStaticGenerators(genFc) {
+  if (!genFc?.features?.length) return EMPTY_ARR;
+  const cached = STATIC_GEN_CACHE.get(genFc);
+  if (cached) return cached;
+  const items = [];
+  for (let i = 0; i < genFc.features.length; i++) {
+    const f = genFc.features[i];
+    const coords = f?.geometry?.coordinates;
+    if (!Array.isArray(coords) || coords.length < 2 || typeof coords[0] !== "number") continue;
+    const props = f.properties || {};
+    items.push({
+      position: [coords[0], coords[1]],
+      entityId: props.entity_id ?? String(i),
+      cap: Number(props.capacity_mw || 0),
+      props,
+    });
+  }
+  items.sort((a, b) => b.cap - a.cap);
+  STATIC_GEN_CACHE.set(genFc, items);
+  return items;
+}
+
+/**
+ * Extract reference-stable transmission path items once per base FeatureCollection
+ * (expanding LineString and MultiLineString once, never re-tessellating per hour).
+ */
+function getStaticTransmission(txFc) {
+  if (!txFc?.features?.length) return EMPTY_ARR;
+  const cached = STATIC_TX_CACHE.get(txFc);
+  if (cached) return cached;
+  const items = [];
+  for (let i = 0; i < txFc.features.length; i++) {
+    const f = txFc.features[i];
+    const g = f?.geometry;
+    if (!g?.coordinates) continue;
+    const props = f.properties || {};
+    const entityId = props.entity_id ?? String(i);
+    if (g.type === "LineString" && g.coordinates.length >= 2) {
+      items.push({ path: g.coordinates, entityId, props });
+    } else if (g.type === "MultiLineString") {
+      for (let j = 0; j < g.coordinates.length; j++) {
+        const seg = g.coordinates[j];
+        if (Array.isArray(seg) && seg.length >= 2) {
+          items.push({ path: seg, entityId, props });
+        }
+      }
+    }
+  }
+  STATIC_TX_CACHE.set(txFc, items);
+  return items;
+}
+
+function makeScratch() {
+  return {
+    entity_id: null,
+    lifecycle: "common",
+    display_group: null,
+    voltage_class: null,
+    capacity_mw: 0,
+    rating_mw: 0,
+    unit: "",
+    val_a: 0,
+    val_b: 0,
+    delta: 0,
+    pct_delta: null,
+    norm_delta: 0,
+  };
+}
+
+/**
+ * Zero-allocation live property lookup for deck.gl attribute accessors.
+ * When `valuesMap` is null (initial geometry response), reads directly from
+ * `baseProps`. When `valuesMap` is present (lightweight tick update), overlays
+ * `[val_a, val_b, delta, pct_delta, norm_delta]` into a monomorphic scratch object.
+ */
+function readLiveProps(scratch, baseProps, valuesMap, unit) {
+  if (!valuesMap) return baseProps;
+  const tup = valuesMap[baseProps.entity_id];
+  scratch.entity_id = baseProps.entity_id;
+  scratch.lifecycle = baseProps.lifecycle;
+  scratch.display_group = baseProps.display_group;
+  scratch.voltage_class = baseProps.voltage_class;
+  scratch.capacity_mw = baseProps.capacity_mw;
+  scratch.rating_mw = baseProps.rating_mw;
+  scratch.unit = unit || baseProps.unit || "";
+  if (tup) {
+    scratch.val_a = tup[0];
+    scratch.val_b = tup[1];
+    scratch.delta = tup[2];
+    scratch.pct_delta = tup[3];
+    scratch.norm_delta = tup[4];
+  } else {
+    scratch.val_a = 0;
+    scratch.val_b = 0;
+    scratch.delta = 0;
+    scratch.pct_delta = null;
+    scratch.norm_delta = 0;
+  }
+  return scratch;
+}
+
+function snapshotLiveProps(baseProps, valuesMap, unit) {
+  if (!baseProps) return null;
+  if (!valuesMap) return baseProps;
+  const tup = valuesMap[baseProps.entity_id];
+  const val_a = tup ? tup[0] : 0;
+  const val_b = tup ? tup[1] : 0;
+  const delta = tup ? tup[2] : 0;
+  return {
+    ...baseProps,
+    val_a,
+    val_b,
+    delta,
+    abs_delta: Math.abs(delta),
+    pct_delta: tup ? tup[3] : null,
+    norm_delta: tup ? tup[4] : 0,
+    unit: unit || baseProps.unit || "",
+  };
+}
+
 function CompareDeckOverlay(props) {
   const overlay = useControl(() => new DeckOverlay({ interleaved: false, ...props }));
   overlay.setProps(props);
   useApplyDeckLayers(overlay, props.layers);
   return null;
-}
-
-function estimateMaxRef(fc, valueField) {
-  let maxVal = 0;
-  for (const f of fc?.features || []) {
-    const v = Math.abs(Number(f?.properties?.[valueField] ?? 0));
-    if (v > maxVal) maxVal = v;
-  }
-  return maxVal > 0 ? maxVal : 100;
 }
 
 export default function CompareMapPane({
@@ -37,8 +159,20 @@ export default function CompareMapPane({
   camera,
   onCameraChange,
   onCameraEnd,
+  nativePipeline = null,
+  nativeVersion = 0,
+  isAnimating = false,
   genFc,
+  genValues = null,
+  genVersion = 0,
+  genMetric = "generation",
+  genUnit = null,
   txFc,
+  txValues = null,
+  txVersion = 0,
+  txMetric = "loading_pct",
+  txUnit = null,
+  transitionDuration = 0,
   renderMode = "delta", // "delta" | "raw_a" | "raw_b"
   deltaFlavor = "alpha_emphasis",
   alphaFloor = 28,
@@ -133,58 +267,138 @@ export default function CompareMapPane({
   const isRaw = renderMode === "raw_a" || renderMode === "raw_b";
   const rawField = renderMode === "raw_a" ? "val_a" : "val_b";
 
-  const genMaxRef = useMemo(
-    () => (isRaw ? estimateMaxRef(genFc, rawField) : 100),
-    [genFc, isRaw, rawField],
-  );
-  const txMaxRef = useMemo(
-    () => (isRaw ? estimateMaxRef(txFc, rawField) : 100),
-    [txFc, isRaw, rawField],
-  );
+  const staticTxData = useMemo(() => getStaticTransmission(txFc), [txFc]);
+  const staticGenData = useMemo(() => getStaticGenerators(genFc), [genFc]);
+
+  // Keep latest valuesMaps/units in refs so onClick/onHover closures stay fresh
+  // without forcing unnecessary layer identity churn.
+  const txValuesRef = useRef(txValues);
+  txValuesRef.current = txValues;
+  const txUnitRef = useRef(txUnit);
+  txUnitRef.current = txUnit;
+  const genValuesRef = useRef(genValues);
+  genValuesRef.current = genValues;
+  const genUnitRef = useRef(genUnit);
+  genUnitRef.current = genUnit;
 
   const layers = useMemo(() => {
     const out = [];
+    const dur = transitionDuration > 0 ? transitionDuration : 0;
 
-    if (showTransmission && txFc?.features?.length) {
+    if (nativePipeline && nativePipeline.ready) {
+      const nativeLayers = nativePipeline.buildDeckLayers({
+        showGenerators,
+        showTransmission,
+        genMetric,
+        transitionDuration: dur,
+        isAnimating,
+        useWorkerPrecompute: true,
+        useGpuTimeseries: true,
+        onHover: (info) => {
+          if (info?.object) {
+            const lk = info.layerKind || "generators";
+            const baseProps = info.object.properties || info.object.feature?.properties || {};
+            setHoverInfo({
+              x: info.x,
+              y: info.y,
+              layerKind: lk,
+              baseProps,
+              fromNative: true,
+            });
+          } else {
+            const lk = info?.layerKind || "generators";
+            setHoverInfo((prev) => (prev?.layerKind === lk ? null : prev));
+          }
+        },
+        onClick: (info) => {
+          if (info?.object && onEntityClick) {
+            const lk = info.layerKind || "generators";
+            const baseProps = info.object.properties || info.object.feature?.properties || {};
+            const snap = nativePipeline.getEntityLiveSnapshot(lk, baseProps) || baseProps;
+            onEntityClick({
+              entity_id: snap.entity_id || baseProps.entity_id || baseProps.name,
+              layerKind: lk,
+              properties: snap,
+            });
+          }
+        },
+      });
+      out.push(...nativeLayers);
+
+      if (insetExtentsFc?.features?.length) {
+        out.push(
+          new GeoJsonLayer({
+            id: `compare-insets-${paneId}`,
+            data: insetExtentsFc,
+            pickable: false,
+            stroked: true,
+            filled: true,
+            lineWidthUnits: "pixels",
+            getLineWidth: 2,
+            getLineColor: [56, 189, 248, 220],
+            getFillColor: [56, 189, 248, 28],
+          }),
+        );
+      }
+      return out;
+    }
+
+    const txScratch = makeScratch();
+    const genScratch = makeScratch();
+
+    if (showTransmission && staticTxData.length) {
       out.push(
-        new GeoJsonLayer({
+        new PathLayer({
           id: `compare-tx-${paneId}`,
-          data: txFc,
+          data: staticTxData,
           pickable: true,
           autoHighlight: true,
           highlightColor: [255, 255, 255, 200],
-          stroked: true,
-          filled: false,
-          lineWidthUnits: "pixels",
-          lineWidthMinPixels: 1,
-          lineWidthMaxPixels: 8,
-          getLineColor: (f) =>
-            isRaw
-              ? rawFeatureColor(f.properties, {
+          widthUnits: "pixels",
+          widthMinPixels: 1,
+          widthMaxPixels: 8,
+          capRounded: true,
+          jointRounded: true,
+          parameters: NO_DEPTH,
+          getPath: (d) => d.path,
+          getColor: (d) => {
+            const p = readLiveProps(txScratch, d.props, txValues, txUnit);
+            return isRaw
+              ? rawFeatureColor(p, {
                   layerKind: "transmission",
                   valueField: rawField,
-                  maxRef: txMaxRef,
+                  metric: txMetric,
                 })
-              : deltaFeatureColor(f.properties, {
+              : deltaFeatureColor(p, {
                   flavor: deltaFlavor,
                   layerKind: "transmission",
                   alphaFloor,
-                }),
-          getLineWidth: (f) =>
-            isRaw
-              ? rawLineWidth(f.properties, { valueField: rawField, maxRef: txMaxRef })
-              : deltaLineWidth(f.properties, { flavor: deltaFlavor }),
-          updateTriggers: {
-            getLineColor: [renderMode, deltaFlavor, alphaFloor, txMaxRef],
-            getLineWidth: [renderMode, deltaFlavor, txMaxRef],
+                });
           },
+          getWidth: (d) => {
+            const p = readLiveProps(txScratch, d.props, txValues, txUnit);
+            return isRaw
+              ? rawLineWidth(p, { valueField: rawField, metric: txMetric })
+              : deltaLineWidth(p, { flavor: deltaFlavor });
+          },
+          updateTriggers: {
+            getColor: [txVersion, renderMode, deltaFlavor, alphaFloor, txMetric],
+            getWidth: [txVersion, renderMode, deltaFlavor, txMetric],
+          },
+          transitions:
+            dur > 0
+              ? {
+                  getColor: { duration: dur, type: "interpolation" },
+                  getWidth: { duration: dur, type: "interpolation" },
+                }
+              : undefined,
           onHover: (info) => {
             if (info?.object) {
               setHoverInfo({
                 x: info.x,
                 y: info.y,
                 layerKind: "transmission",
-                props: info.object.properties || {},
+                baseProps: info.object.props || {},
               });
             } else {
               setHoverInfo((prev) => (prev?.layerKind === "transmission" ? null : prev));
@@ -192,10 +406,15 @@ export default function CompareMapPane({
           },
           onClick: (info) => {
             if (info?.object && onEntityClick) {
+              const liveProps = snapshotLiveProps(
+                info.object.props || {},
+                txValuesRef.current,
+                txUnitRef.current,
+              );
               onEntityClick({
-                entity_id: info.object.properties?.entity_id,
+                entity_id: liveProps?.entity_id,
                 layerKind: "transmission",
-                properties: info.object.properties || {},
+                properties: liveProps || {},
               });
             }
           },
@@ -203,56 +422,80 @@ export default function CompareMapPane({
       );
     }
 
-    if (showGenerators && genFc?.features?.length) {
+    if (showGenerators && staticGenData.length) {
       out.push(
-        new GeoJsonLayer({
+        new ScatterplotLayer({
           id: `compare-gen-${paneId}`,
-          data: genFc,
+          data: staticGenData,
           pickable: true,
           autoHighlight: true,
           highlightColor: [255, 255, 255, 220],
-          pointType: "circle",
           stroked: true,
           filled: true,
-          pointRadiusUnits: "pixels",
+          radiusUnits: "pixels",
           lineWidthUnits: "pixels",
-          getLineWidth: (f) => {
-            const lc = f.properties?.lifecycle;
+          parameters: NO_DEPTH,
+          getPosition: (d) => d.position,
+          getLineWidth: (d) => {
+            const lc = d.props?.lifecycle;
             if (lc === "added" || lc === "retired") return 2;
-            return isRaw ? 1 : 1.5;
+            if (isRaw) {
+              const p = readLiveProps(genScratch, d.props, genValues, genUnit);
+              return rawGeneratorRadius(p, { valueField: rawField }) <= 0 ? 0 : 1;
+            }
+            return 1.5;
           },
-          getFillColor: (f) =>
-            isRaw
-              ? rawFeatureColor(f.properties, {
+          getFillColor: (d) => {
+            const p = readLiveProps(genScratch, d.props, genValues, genUnit);
+            return isRaw
+              ? rawFeatureColor(p, {
                   layerKind: "generators",
                   valueField: rawField,
-                  maxRef: genMaxRef,
+                  metric: genMetric,
                 })
-              : deltaFeatureColor(f.properties, {
+              : deltaFeatureColor(p, {
                   flavor: deltaFlavor,
                   layerKind: "generators",
                   alphaFloor,
-                }),
-          getLineColor: (f) =>
-            isRaw
-              ? [15, 23, 42, 160]
-              : deltaFeatureStroke(f.properties, { flavor: deltaFlavor }),
-          getPointRadius: (f) =>
-            isRaw
-              ? rawGeneratorRadius(f.properties, { valueField: rawField })
-              : deltaGeneratorRadius(f.properties, { flavor: deltaFlavor }),
-          updateTriggers: {
-            getFillColor: [renderMode, deltaFlavor, alphaFloor, genMaxRef],
-            getLineColor: [renderMode, deltaFlavor],
-            getPointRadius: [renderMode, deltaFlavor],
+                });
           },
+          getLineColor: (d) => {
+            const p = readLiveProps(genScratch, d.props, genValues, genUnit);
+            if (isRaw) {
+              return rawGeneratorRadius(p, { valueField: rawField }) <= 0
+                ? [15, 23, 42, 0]
+                : [15, 23, 42, 160];
+            }
+            return deltaFeatureStroke(p, { flavor: deltaFlavor });
+          },
+          getRadius: (d) => {
+            const p = readLiveProps(genScratch, d.props, genValues, genUnit);
+            return isRaw
+              ? rawGeneratorRadius(p, { valueField: rawField })
+              : deltaGeneratorRadius(p, { flavor: deltaFlavor });
+          },
+          updateTriggers: {
+            getFillColor: [genVersion, renderMode, deltaFlavor, alphaFloor, genMetric],
+            getLineColor: [genVersion, renderMode, deltaFlavor],
+            getRadius: [genVersion, renderMode, deltaFlavor],
+            getLineWidth: [genVersion, renderMode],
+          },
+          transitions:
+            dur > 0
+              ? {
+                  getRadius: { duration: dur, type: "interpolation" },
+                  getFillColor: { duration: dur, type: "interpolation" },
+                  getLineColor: { duration: dur, type: "interpolation" },
+                  getLineWidth: { duration: dur, type: "interpolation" },
+                }
+              : undefined,
           onHover: (info) => {
             if (info?.object) {
               setHoverInfo({
                 x: info.x,
                 y: info.y,
                 layerKind: "generators",
-                props: info.object.properties || {},
+                baseProps: info.object.props || {},
               });
             } else {
               setHoverInfo((prev) => (prev?.layerKind === "generators" ? null : prev));
@@ -260,10 +503,15 @@ export default function CompareMapPane({
           },
           onClick: (info) => {
             if (info?.object && onEntityClick) {
+              const liveProps = snapshotLiveProps(
+                info.object.props || {},
+                genValuesRef.current,
+                genUnitRef.current,
+              );
               onEntityClick({
-                entity_id: info.object.properties?.entity_id,
+                entity_id: liveProps?.entity_id,
                 layerKind: "generators",
-                properties: info.object.properties || {},
+                properties: liveProps || {},
               });
             }
           },
@@ -290,14 +538,24 @@ export default function CompareMapPane({
     return out;
   }, [
     paneId,
+    nativePipeline,
+    nativeVersion,
+    isAnimating,
     showTransmission,
     showGenerators,
-    txFc,
-    genFc,
+    staticTxData,
+    staticGenData,
+    txValues,
+    txVersion,
+    txMetric,
+    txUnit,
+    genValues,
+    genVersion,
+    genMetric,
+    genUnit,
+    transitionDuration,
     isRaw,
     rawField,
-    txMaxRef,
-    genMaxRef,
     deltaFlavor,
     alphaFloor,
     renderMode,
@@ -305,7 +563,15 @@ export default function CompareMapPane({
     insetExtentsFc,
   ]);
 
-  const hp = hoverInfo?.props;
+  const hp = useMemo(() => {
+    if (!hoverInfo?.baseProps) return null;
+    if (hoverInfo.fromNative && nativePipeline) {
+      return nativePipeline.getEntityLiveSnapshot(hoverInfo.layerKind, hoverInfo.baseProps);
+    }
+    return hoverInfo.layerKind === "transmission"
+      ? snapshotLiveProps(hoverInfo.baseProps, txValues, txUnit)
+      : snapshotLiveProps(hoverInfo.baseProps, genValues, genUnit);
+  }, [hoverInfo, nativePipeline, nativeVersion, txValues, txUnit, genValues, genUnit]);
   const containerW = containerRef.current?.clientWidth || 720;
   const containerH = containerRef.current?.clientHeight || 480;
   const tooltipLeft = hoverInfo
@@ -456,7 +722,45 @@ export default function CompareMapPane({
             {hp.lifecycle && hp.lifecycle !== "common" ? ` · ${hp.lifecycle.toUpperCase()}` : ""}
           </Typography>
           <Box sx={{ mt: 0.5, fontSize: "0.72rem", fontVariantNumeric: "tabular-nums" }}>
-            {renderMode === "raw_a" ? (
+            {hp._nativePipeline ? (
+              hoverInfo.layerKind === "transmission" ? (
+                <>
+                  {hp.flow_mw != null && (
+                    <div>
+                      Flow: <strong>{Number(hp.flow_mw).toFixed(2)} MW</strong>
+                    </div>
+                  )}
+                  {hp.loading_pct != null && (
+                    <div>
+                      Loading: <strong>{Number(hp.loading_pct).toFixed(1)}%</strong>
+                    </div>
+                  )}
+                  {(hp.rating_mw != null || hp.capacity != null) && (
+                    <div>
+                      Rating: {Number(hp.rating_mw ?? hp.capacity).toFixed(1)} MW
+                    </div>
+                  )}
+                </>
+              ) : (
+                <>
+                  {hp.generation_mw != null && (
+                    <div>
+                      Generation: <strong>{Number(hp.generation_mw).toFixed(2)} MW</strong>
+                    </div>
+                  )}
+                  {hp.availability_mw != null && (
+                    <div>
+                      Availability: <strong>{Number(hp.availability_mw).toFixed(2)} MW</strong>
+                    </div>
+                  )}
+                  {(hp.capacity_mw != null || hp.nameplate_mw != null) && (
+                    <div>
+                      Capacity: {Number(hp.capacity_mw ?? hp.nameplate_mw).toFixed(1)} MW
+                    </div>
+                  )}
+                </>
+              )
+            ) : renderMode === "raw_a" ? (
               <div>
                 Value (A): <strong>{Number(hp.val_a ?? 0).toFixed(2)} {hp.unit || ""}</strong>
               </div>

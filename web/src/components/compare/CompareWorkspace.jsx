@@ -34,6 +34,10 @@ import {
   reconcileTileTree,
   splitLeaf,
 } from "../../lib/compareTiling.js";
+import {
+  buildPipelineInstanceKey,
+  useScenarioPipelines,
+} from "../../lib/scenarioRenderPipeline.js";
 import ChartFrame from "../charts/ChartFrame.jsx";
 import CompareTopBar from "./CompareTopBar.jsx";
 import CompareMapPane from "./CompareMapPane.jsx";
@@ -41,6 +45,22 @@ import CompareResizableGrid from "./CompareResizableGrid.jsx";
 import CompareTileConfigPopover from "./CompareTileConfigPopover.jsx";
 import CompareScorecardDrawer from "./CompareScorecardDrawer.jsx";
 import CompareEntityChart from "./CompareEntityChart.jsx";
+
+const STEP_INTERVAL_MS = 320;
+
+function resolveSlotWindowBounds(slot, stressWindowsMap) {
+  if (!slot) return { startTs: null, endTs: null };
+  if (slot.start_ts || slot.end_ts) {
+    return { startTs: slot.start_ts || null, endTs: slot.end_ts || null };
+  }
+  const key = `${slot.project}::${slot.scenario}`;
+  const preset = slot.window_preset || "full";
+  const win = stressWindowsMap?.[key]?.windows?.[preset] || stressWindowsMap?.[key]?.windows?.full;
+  return {
+    startTs: win?.start_ts || null,
+    endTs: win?.end_ts || null,
+  };
+}
 
 function makeDefaultSlots(scenarios) {
   const temporal = scenarios.filter((s) => s.stage !== "system");
@@ -265,7 +285,10 @@ export default function CompareWorkspace({
   const [scorecardOpen, setScorecardOpen] = useState(() => Boolean(initialConfig?.scorecardOpen));
   const [selectedEntity, setSelectedEntity] = useState(() => initialConfig?.selectedEntity || null);
   const [popoutEntityAnchor, setPopoutEntityAnchor] = useState("floating");
-  const [deltaResults, setDeltaResults] = useState({});
+  // Per-layer results keyed by `${slotId}::${layerKind}::${metric}`: { fc, loading, error }
+  const [layerResults, setLayerResults] = useState({});
+  const baseGeoRef = useRef(new Map());        // geoKey -> base FeatureCollection (geometry loaded once)
+  const frameCacheRef = useRef(new Map());     // frameKey -> valuesResp (0ms replay on loop/scrub)
   const [fitBoundsCmd, setFitBoundsCmd] = useState(null);
   const didAutoFitRef = useRef(false);
   const lastTotalStepsRef = useRef(0);
@@ -640,68 +663,136 @@ export default function CompareWorkspace({
     });
   }, []);
 
-  const pairKeyFor = (slotId, gMetric, tMetric, wantGen, wantTx) =>
-    `${slotId}::${gMetric}::${tMetric}::${wantGen ? 1 : 0}${wantTx ? 1 : 0}`;
+  const layerKeyFor = (slotId, layerKind, metric) => `${slotId}::${layerKind}::${metric}`;
 
-  // Determine deduplicated (baseline, target, metrics) queries needed across active panes
-  const activePairs = useMemo(() => {
-    if (!baselineSlot?.project || !baselineSlot?.scenario) return [];
+  const useNativeForRaw = alignment !== "summary";
+  const effectiveAgg = alignment === "summary" ? aggMode : "timestamp";
+  const effectiveStep = alignment === "summary" ? 0 : stepIndex;
+
+  // Build unique ScenarioRenderPipeline specs for every slot that has (or can
+  // immediately switch to) a Raw view. Spawning these once keeps the native
+  // Arrow IPC TimeseriesBuffer + Web Worker precompute + WebGL2 stylesTex
+  // warm across all tiles sharing the same scenario-window slice.
+  const nativePipelineSpecs = useMemo(() => {
+    const byKey = new Map();
+    const addSlot = (slot, slotRole) => {
+      if (!slot?.project || !slot?.scenario) return;
+      const instanceKey = buildPipelineInstanceKey(slot);
+      if (!instanceKey || byKey.has(instanceKey)) return;
+      const { startTs, endTs } = resolveSlotWindowBounds(slot, stressWindowsMap);
+      byKey.set(instanceKey, {
+        instanceKey,
+        project: slot.project,
+        scenario: slot.scenario,
+        windowStartTs: startTs,
+        windowEndTs: endTs,
+        slotRole,
+      });
+    };
+
     if (isPopout) {
-      const t = popoutSpec.slot;
-      if (!t) return [];
-      return [
-        {
-          key: pairKeyFor(t.slot_id, genMetric, txMetric, showGenerators, showTransmission),
-          baseline: baselineSlot,
-          target: t,
-          genMetric,
-          txMetric,
-          showGenerators,
-          showTransmission,
-        },
-      ];
-    }
-    if (layoutMode === "grid") {
-      const seen = new Set();
-      const out = [];
+      addSlot(popoutSpec?.slot, "target");
+    } else if (layoutMode === "grid") {
       for (const tile of visibleGridTiles) {
         const s = slots.find((sl) => sl.slot_id === tile.slot_id) || baselineSlot;
-        if (!s?.project || !s?.scenario) continue;
-        const gM = tile.genMetric || genMetric;
-        const tM = tile.txMetric || txMetric;
-        const wG = tile.showGenerators === null ? showGenerators : tile.showGenerators;
-        const wT = tile.showTransmission === null ? showTransmission : tile.showTransmission;
-        const key = pairKeyFor(s.slot_id, gM, tM, wG, wT);
-        if (seen.has(key)) continue;
-        seen.add(key);
-        out.push({
-          key,
-          baseline: baselineSlot,
-          target: s,
-          genMetric: gM,
-          txMetric: tM,
-          showGenerators: wG,
-          showTransmission: wT,
-        });
+        const isBase = s?.slot_id === baselineSlot?.slot_id;
+        const isRawTile =
+          tile.renderMode === "raw" || (tile.renderMode !== "delta" && isBase);
+        if (isRawTile) addSlot(s, isBase ? "baseline" : "target");
       }
-      return out;
+    } else if (layoutMode === "swipe") {
+      addSlot(baselineSlot, "baseline");
+      if (swipeRightMode !== "delta") addSlot(targetSlot, "target");
     }
-    if (!targetSlot?.project || !targetSlot?.scenario) return [];
-    return [
-      {
-        key: pairKeyFor(targetSlot.slot_id, genMetric, txMetric, showGenerators, showTransmission),
-        baseline: baselineSlot,
-        target: targetSlot,
-        genMetric,
-        txMetric,
-        showGenerators,
-        showTransmission,
-      },
-    ];
+
+    return Array.from(byKey.values());
   }, [
     isPopout,
     popoutSpec,
     layoutMode,
+    visibleGridTiles,
+    slots,
+    baselineSlot,
+    targetSlot,
+    swipeRightMode,
+    stressWindowsMap,
+  ]);
+
+  const { pipelines: nativePipelines, pipelineVersion } = useScenarioPipelines(nativePipelineSpecs);
+
+  const getNativePipelineForSlot = useCallback(
+    (slot) => {
+      if (!useNativeForRaw || !slot) return null;
+      const key = buildPipelineInstanceKey(slot);
+      return key ? nativePipelines.get(key) || null : null;
+    },
+    [useNativeForRaw, nativePipelines],
+  );
+
+  // Deduplicated per-layer delta requests across panes that actually need
+  // `/api/compare/delta` (Delta panes, plus Period Summary panes). Pure Raw
+  // tiles in temporal mode animate directly off ScenarioRenderPipeline with
+  // zero `/api/compare/delta` requests per frame!
+  const activeLayerReqs = useMemo(() => {
+    if (!baselineSlot?.project || !baselineSlot?.scenario) return [];
+    const seen = new Set();
+    const out = [];
+    const addReq = (target, layerKind, metric) => {
+      if (!target?.project || !target?.scenario) return;
+      const key = layerKeyFor(target.slot_id, layerKind, metric);
+      if (seen.has(key)) return;
+      seen.add(key);
+      out.push({ key, baseline: baselineSlot, target, layerKind, metric });
+    };
+
+    if (isPopout) {
+      if (useNativeForRaw && popoutRenderMode !== "delta") return out;
+      const t = popoutSpec.slot;
+      if (showGenerators) addReq(t, "generators", genMetric);
+      if (showTransmission) addReq(t, "transmission", txMetric);
+      return out;
+    }
+
+    if (layoutMode === "grid") {
+      for (const tile of visibleGridTiles) {
+        const s = slots.find((sl) => sl.slot_id === tile.slot_id) || baselineSlot;
+        const isBase = s?.slot_id === baselineSlot?.slot_id;
+        const resolvedMode =
+          tile.renderMode === "raw"
+            ? isBase
+              ? "raw_a"
+              : "raw_b"
+            : tile.renderMode === "delta"
+              ? "delta"
+              : isBase
+                ? "raw_a"
+                : "delta";
+        // Raw tiles in temporal mode are rendered directly by ScenarioRenderPipeline
+        if (useNativeForRaw && resolvedMode !== "delta") continue;
+        const gM = tile.genMetric || genMetric;
+        const tM = tile.txMetric || txMetric;
+        const wG = tile.showGenerators === null ? showGenerators : tile.showGenerators;
+        const wT = tile.showTransmission === null ? showTransmission : tile.showTransmission;
+        if (wG) addReq(s, "generators", gM);
+        if (wT) addReq(s, "transmission", tM);
+      }
+      return out;
+    }
+
+    if (layoutMode === "swipe" && useNativeForRaw && swipeRightMode !== "delta") {
+      return out;
+    }
+
+    if (showGenerators) addReq(targetSlot, "generators", genMetric);
+    if (showTransmission) addReq(targetSlot, "transmission", txMetric);
+    return out;
+  }, [
+    isPopout,
+    popoutSpec,
+    popoutRenderMode,
+    useNativeForRaw,
+    layoutMode,
+    swipeRightMode,
     visibleGridTiles,
     slots,
     baselineSlot,
@@ -712,89 +803,115 @@ export default function CompareWorkspace({
     showTransmission,
   ]);
 
-  const effectiveAgg = alignment === "summary" ? aggMode : "timestamp";
+  const prefetchInflightRef = useRef(new Set());
   const fetchSignature = JSON.stringify({
-    activePairs,
+    activeLayerReqs,
     alignment,
     effectiveAgg,
-    stepIndex: alignment === "summary" ? 0 : stepIndex,
-    showGenerators,
-    showTransmission,
-    genMetric,
-    txMetric,
+    effectiveStep,
   });
 
+  // Fetch Delta / Period-Summary data keeping `baseFc` reference-stable so
+  // CompareMapPane's WeakMap geometry cache & deck.gl GPU transitions never
+  // re-tessellate GeoJSON across animation ticks.
   useEffect(() => {
-    if (!activePairs.length) return;
+    if (!activeLayerReqs.length) return;
     const controller = new AbortController();
 
-    for (const pair of activePairs) {
-      setDeltaResults((prev) => ({
+    for (const req of activeLayerReqs) {
+      const geoKey = `${req.baseline.project}:${req.baseline.scenario}::${req.target.project}:${req.target.scenario}::${req.layerKind}`;
+      const baseFc = baseGeoRef.current.get(geoKey) || null;
+      const frameKey = `${req.baseline.slot_id}:${req.baseline.window_preset}::${req.target.slot_id}:${req.target.window_preset}::${req.layerKind}::${req.metric}::${alignment}::${effectiveAgg}::${effectiveStep}`;
+
+      // Fast path: 0ms replay from client frame cache when looping or scrubbing back
+      const cachedValues = baseFc ? frameCacheRef.current.get(frameKey) : null;
+      if (cachedValues) {
+        setLayerResults((prev) => ({
+          ...prev,
+          [req.key]: {
+            baseFc,
+            valuesMap: cachedValues.values || null,
+            summary: cachedValues.summary || baseFc.summary || null,
+            version: (prev[req.key]?.version || 0) + 1,
+            loading: false,
+            error: null,
+          },
+        }));
+        continue;
+      }
+
+      setLayerResults((prev) => ({
         ...prev,
-        [pair.key]: { ...(prev[pair.key] || {}), loading: true, error: null },
+        [req.key]: { ...(prev[req.key] || {}), loading: true, error: null },
       }));
 
-      const reqs = [];
-      if (pair.showGenerators) {
-        reqs.push(
-          apiFetch("/api/compare/delta", {
-            method: "POST",
-            name: "compareDeltaGen",
-            signal: controller.signal,
-            body: {
-              baseline: pair.baseline,
-              target: pair.target,
-              layer_kind: "generators",
-              metric: pair.genMetric,
-              alignment,
-              agg_mode: effectiveAgg,
-              step_index: alignment === "summary" ? 0 : stepIndex,
-            },
-          }).then((fc) => ({ kind: "gen", fc })),
-        );
-      }
-      if (pair.showTransmission) {
-        reqs.push(
-          apiFetch("/api/compare/delta", {
-            method: "POST",
-            name: "compareDeltaTx",
-            signal: controller.signal,
-            body: {
-              baseline: pair.baseline,
-              target: pair.target,
-              layer_kind: "transmission",
-              metric: pair.txMetric,
-              alignment,
-              agg_mode: effectiveAgg,
-              step_index: alignment === "summary" ? 0 : stepIndex,
-            },
-          }).then((fc) => ({ kind: "tx", fc })),
-        );
-      }
-
-      Promise.all(reqs)
-        .then((results) => {
+      const includeGeometry = !baseFc;
+      apiFetch("/api/compare/delta", {
+        method: "POST",
+        name: req.layerKind === "transmission" ? "compareDeltaTx" : "compareDeltaGen",
+        signal: controller.signal,
+        body: {
+          baseline: req.baseline,
+          target: req.target,
+          layer_kind: req.layerKind,
+          metric: req.metric,
+          alignment,
+          agg_mode: effectiveAgg,
+          step_index: effectiveStep,
+          include_geometry: includeGeometry,
+        },
+      })
+        .then((resp) => {
           if (controller.signal.aborted) return;
-          const genFc = results.find((r) => r.kind === "gen")?.fc || null;
-          const txFc = results.find((r) => r.kind === "tx")?.fc || null;
-          setDeltaResults((prev) => ({
-            ...prev,
-            [pair.key]: { genFc, txFc, loading: false, error: null },
-          }));
+          if (resp?.values_only && baseFc) {
+            if (frameCacheRef.current.size >= 240) {
+              const firstKey = frameCacheRef.current.keys().next().value;
+              frameCacheRef.current.delete(firstKey);
+            }
+            frameCacheRef.current.set(frameKey, resp);
+            setLayerResults((prev) => ({
+              ...prev,
+              [req.key]: {
+                baseFc,
+                valuesMap: resp.values || null,
+                summary: resp.summary || baseFc.summary || null,
+                version: (prev[req.key]?.version || 0) + 1,
+                loading: false,
+                error: null,
+              },
+            }));
+          } else {
+            baseGeoRef.current.set(geoKey, resp);
+            setLayerResults((prev) => ({
+              ...prev,
+              [req.key]: {
+                baseFc: resp,
+                valuesMap: null,
+                summary: resp?.summary || null,
+                version: (prev[req.key]?.version || 0) + 1,
+                loading: false,
+                error: null,
+              },
+            }));
 
-          if (!didAutoFitRef.current) {
-            const b = computeGeoBounds(genFc, txFc);
-            if (b) {
-              didAutoFitRef.current = true;
-              setFitBoundsCmd({ bounds: b, seq: Date.now() });
+            if (!didAutoFitRef.current && resp?.features?.length) {
+              const b = computeGeoBounds(resp);
+              if (b) {
+                didAutoFitRef.current = true;
+                setFitBoundsCmd({ bounds: b, seq: Date.now() });
+              }
             }
           }
         })
         .catch((err) => {
           if (controller.signal.aborted) return;
-          setDeltaResults((prev) => ({
+          setLayerResults((prev) => ({
             ...prev,
-            [pair.key]: { ...(prev[pair.key] || {}), loading: false, error: err?.message || "Delta fetch failed" },
+            [req.key]: {
+              ...(prev[req.key] || {}),
+              loading: false,
+              error: err?.message || "Delta fetch failed",
+            },
           }));
         });
     }
@@ -803,21 +920,165 @@ export default function CompareWorkspace({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fetchSignature]);
 
-  // Derive step count & aligned label from primary delta summary (sticky across in-flight scrubs)
-  const primaryPairKey = activePairs[0]?.key;
-  const primaryResult = primaryPairKey ? deltaResults[primaryPairKey] : null;
-  const primarySummary = primaryResult?.genFc?.summary || primaryResult?.txFc?.summary || null;
-  if (primarySummary?.total_steps > 0) {
-    lastTotalStepsRef.current = primarySummary.total_steps;
+  // Helper to read combined layer data for Delta / Summary panes
+  const getPaneData = (slotId, gMetric, tMetric, wantGen, wantTx) => {
+    const gEntry = wantGen ? layerResults[layerKeyFor(slotId, "generators", gMetric)] : null;
+    const tEntry = wantTx ? layerResults[layerKeyFor(slotId, "transmission", tMetric)] : null;
+    const genFc = gEntry?.baseFc || null;
+    const txFc = tEntry?.baseFc || null;
+    const isLoading = Boolean((wantGen && gEntry?.loading) || (wantTx && tEntry?.loading));
+    const hasData = Boolean(genFc || txFc);
+    return {
+      genFc,
+      genValues: gEntry?.valuesMap || null,
+      genVersion: gEntry?.version || 0,
+      genSummary: gEntry?.summary || genFc?.summary || null,
+      txFc,
+      txValues: tEntry?.valuesMap || null,
+      txVersion: tEntry?.version || 0,
+      txSummary: tEntry?.summary || txFc?.summary || null,
+      // Only show spinner when pane has no rendered frame yet; keeps animation crisp
+      loading: isLoading && !hasData,
+      fetching: isLoading,
+    };
+  };
+
+  const primarySlotForSummary = isPopout ? popoutSpec?.slot : targetSlot || baselineSlot;
+  const primaryResult = primarySlotForSummary
+    ? getPaneData(primarySlotForSummary.slot_id, genMetric, txMetric, showGenerators, showTransmission)
+    : null;
+  const primarySummary =
+    primaryResult?.genSummary ||
+    primaryResult?.txSummary ||
+    Object.values(layerResults).find((r) => r?.summary)?.summary ||
+    null;
+
+  // Pick a temporal native pipeline (if any) to supply totalSteps/label/bounds
+  // when all visible tiles are Raw (zero `/api/compare/delta` calls running).
+  const firstTemporalPipeline = useMemo(() => {
+    let fallback = null;
+    for (const pipe of nativePipelines.values()) {
+      if (pipe.hasTimeseries && pipe.totalSteps > 0) return pipe;
+      if (!fallback && pipe.ready) fallback = pipe;
+    }
+    return fallback;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [nativePipelines, pipelineVersion]);
+
+  // Auto-fit bounds from native pipeline if no delta geometry arrived first
+  useEffect(() => {
+    if (didAutoFitRef.current) return;
+    for (const pipe of nativePipelines.values()) {
+      if (pipe.bounds) {
+        didAutoFitRef.current = true;
+        setFitBoundsCmd({ bounds: pipe.bounds, seq: Date.now() });
+        break;
+      }
+    }
+  }, [nativePipelines, pipelineVersion]);
+
+  const anyLayerLoading = activeLayerReqs.some((r) => layerResults[r.key]?.loading);
+  const resolvedDeltaSteps = primarySummary?.total_steps || 0;
+  const resolvedPipelineSteps = firstTemporalPipeline?.totalSteps || 0;
+  if (resolvedDeltaSteps > 0) {
+    lastTotalStepsRef.current = resolvedDeltaSteps;
+  } else if (resolvedPipelineSteps > 0) {
+    lastTotalStepsRef.current = resolvedPipelineSteps;
   }
   if (primarySummary?.aligned_label) {
     lastAlignedLabelRef.current = primarySummary.aligned_label;
+  } else if (firstTemporalPipeline?.currentTimestampLabel) {
+    lastAlignedLabelRef.current = String(firstTemporalPipeline.currentTimestampLabel).slice(0, 16);
   }
   const totalSteps =
     alignment === "summary"
       ? 0
-      : primarySummary?.total_steps || lastTotalStepsRef.current || 168;
-  const alignedLabel = primarySummary?.aligned_label || lastAlignedLabelRef.current || null;
+      : resolvedDeltaSteps || resolvedPipelineSteps || lastTotalStepsRef.current || 168;
+  const alignedLabel =
+    primarySummary?.aligned_label ||
+    (firstTemporalPipeline?.currentTimestampLabel
+      ? String(firstTemporalPipeline.currentTimestampLabel).slice(0, 16)
+      : null) ||
+    lastAlignedLabelRef.current ||
+    null;
+
+  // Drive all active native ScenarioRenderPipelines in lockstep with stepIndex
+  // (0ms local Arrow IPC buffer read -> Web Worker -> WebGL2 stylesTex uniform).
+  useEffect(() => {
+    if (!useNativeForRaw) return;
+    for (const spec of nativePipelineSpecs) {
+      const pipe = nativePipelines.get(spec.instanceKey);
+      if (!pipe) continue;
+      const targetIsoTs =
+        spec.slotRole === "baseline"
+          ? primarySummary?.ts_a || null
+          : spec.slotRole === "target"
+            ? primarySummary?.ts_b || null
+            : null;
+      pipe.seekToStep(effectiveStep, {
+        targetIsoTs,
+        windowStartTs: spec.windowStartTs,
+      });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    useNativeForRaw,
+    effectiveStep,
+    nativePipelineSpecs,
+    nativePipelines,
+    primarySummary?.ts_a,
+    primarySummary?.ts_b,
+  ]);
+
+  // Look-ahead prefetch next 2 frames for any active Delta panes during playback
+  // so frame transitions hit 0ms cache and stay locked to STEP_INTERVAL_MS.
+  useEffect(() => {
+    if (!playing || alignment === "summary" || totalSteps <= 1 || !activeLayerReqs.length || anyLayerLoading) {
+      return;
+    }
+    for (const offset of [1, 2]) {
+      const nextStep = (effectiveStep + offset) % totalSteps;
+      for (const req of activeLayerReqs) {
+        const geoKey = `${req.baseline.project}:${req.baseline.scenario}::${req.target.project}:${req.target.scenario}::${req.layerKind}`;
+        if (!baseGeoRef.current.has(geoKey)) continue;
+        const frameKey = `${req.baseline.slot_id}:${req.baseline.window_preset}::${req.target.slot_id}:${req.target.window_preset}::${req.layerKind}::${req.metric}::${alignment}::${effectiveAgg}::${nextStep}`;
+        if (frameCacheRef.current.has(frameKey) || prefetchInflightRef.current.has(frameKey)) {
+          continue;
+        }
+        prefetchInflightRef.current.add(frameKey);
+        apiFetch("/api/compare/delta", {
+          method: "POST",
+          name: "compareDeltaPrefetch",
+          body: {
+            baseline: req.baseline,
+            target: req.target,
+            layer_kind: req.layerKind,
+            metric: req.metric,
+            alignment,
+            agg_mode: effectiveAgg,
+            step_index: nextStep,
+            include_geometry: false,
+          },
+        })
+          .then((resp) => {
+            if (resp?.values_only) {
+              if (frameCacheRef.current.size >= 240) {
+                const firstKey = frameCacheRef.current.keys().next().value;
+                frameCacheRef.current.delete(firstKey);
+              }
+              frameCacheRef.current.set(frameKey, resp);
+            }
+          })
+          .catch(() => {
+            /* best-effort prefetch */
+          })
+          .finally(() => {
+            prefetchInflightRef.current.delete(frameKey);
+          });
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [playing, alignment, totalSteps, effectiveStep, anyLayerLoading, fetchSignature]);
 
   // Report current step upward so docked/tray CompareEntityChart shows live playhead
   useEffect(() => {
@@ -844,14 +1105,19 @@ export default function CompareWorkspace({
     }
   }, [isPopout, clockState?.index, alignment]);
 
-  // Relative-hour playback ticker
+  // Steady frame-chained playback: when pure native ScenarioRenderPipelines are
+  // driving all tiles, `anyLayerLoading` is false and frames tick cleanly every
+  // STEP_INTERVAL_MS matching GPU shader cross-step easing (`transitionDuration`).
   useEffect(() => {
-    if (!playing || alignment === "summary" || totalSteps <= 1) return;
-    const timer = setInterval(() => {
+    if (!playing || alignment === "summary" || totalSteps <= 1 || anyLayerLoading) return;
+    const timer = setTimeout(() => {
       setStepIndex((prev) => (prev + 1) % totalSteps);
-    }, 900);
-    return () => clearInterval(timer);
-  }, [playing, alignment, totalSteps]);
+    }, STEP_INTERVAL_MS);
+    return () => clearTimeout(timer);
+  }, [playing, alignment, totalSteps, anyLayerLoading, stepIndex]);
+
+  const animTransitionMs = playing && alignment !== "summary" ? STEP_INTERVAL_MS : 0;
+  const isAnimatingNow = playing && alignment !== "summary";
 
   // Cross-tab StateBus sync for viewport (pop-out monitors)
   useEffect(() => {
@@ -921,9 +1187,17 @@ export default function CompareWorkspace({
   }, []);
 
   const handleFitBounds = useCallback(() => {
-    const b = computeGeoBounds(primaryResult?.genFc, primaryResult?.txFc);
+    let b = computeGeoBounds(primaryResult?.genFc, primaryResult?.txFc);
+    if (!b) {
+      for (const pipe of nativePipelines.values()) {
+        if (pipe.bounds) {
+          b = pipe.bounds;
+          break;
+        }
+      }
+    }
     if (b) setFitBoundsCmd({ bounds: b, seq: Date.now() });
-  }, [primaryResult]);
+  }, [primaryResult, nativePipelines]);
 
   // Slot CRUD handlers
   const handleUpdateSlot = useCallback((slotId, patch) => {
@@ -1042,6 +1316,8 @@ export default function CompareWorkspace({
   // Dedicated Pop-Out Synced Pane View (?compareSlot=...)
   if (isPopout) {
     const pairRes = primaryResult || {};
+    const popNativePipe =
+      popoutRenderMode !== "delta" ? getNativePipelineForSlot(popoutSpec.slot) : null;
     const popStyle = popoutSpec.baseLayer ? basemapById(popoutSpec.baseLayer).style : mapStyle;
     return (
       <Box sx={{ position: "fixed", inset: 0, display: "flex", flexDirection: "column", bgcolor: "background.default" }}>
@@ -1085,20 +1361,32 @@ export default function CompareWorkspace({
             camera={camera}
             onCameraChange={handleCameraChange}
             onCameraEnd={handleCameraEnd}
+            nativePipeline={popNativePipe}
+            nativeVersion={popNativePipe ? pipelineVersion + popNativePipe.tsVersion : 0}
+            isAnimating={isAnimatingNow}
+            transitionDuration={animTransitionMs}
             genFc={pairRes.genFc}
+            genValues={pairRes.genValues}
+            genVersion={pairRes.genVersion}
+            genMetric={genMetric}
+            genUnit={pairRes.genSummary?.unit}
             txFc={pairRes.txFc}
+            txValues={pairRes.txValues}
+            txVersion={pairRes.txVersion}
+            txMetric={txMetric}
+            txUnit={pairRes.txSummary?.unit}
             renderMode={popoutRenderMode}
             deltaFlavor={deltaFlavor}
             alphaFloor={alphaFloor}
             showGenerators={showGenerators}
             showTransmission={showTransmission}
-            loading={pairRes.loading}
+            loading={popNativePipe ? popNativePipe.loading && !popNativePipe.ready : pairRes.loading}
             fitBoundsCmd={fitBoundsCmd}
             onEntityClick={setSelectedEntity}
           />
           {popoutRenderMode === "delta" && (
             <CompareLegendCard
-              summary={pairRes.genFc?.summary || pairRes.txFc?.summary}
+              summary={pairRes.genSummary || pairRes.txSummary}
               deltaFlavor={deltaFlavor}
             />
           )}
@@ -1229,8 +1517,18 @@ export default function CompareWorkspace({
               camera={camera}
               onCameraChange={handleCameraChange}
               onCameraEnd={handleCameraEnd}
+              isAnimating={isAnimatingNow}
+              transitionDuration={animTransitionMs}
               genFc={primaryResult?.genFc}
+              genValues={primaryResult?.genValues}
+              genVersion={primaryResult?.genVersion}
+              genMetric={genMetric}
+              genUnit={primaryResult?.genSummary?.unit}
               txFc={primaryResult?.txFc}
+              txValues={primaryResult?.txValues}
+              txVersion={primaryResult?.txVersion}
+              txMetric={txMetric}
+              txUnit={primaryResult?.txSummary?.unit}
               renderMode="delta"
               deltaFlavor={deltaFlavor}
               alphaFloor={alphaFloor}
@@ -1269,7 +1567,11 @@ export default function CompareWorkspace({
         )}
 
         {/* MODE 2: Curtain Swipe (A | B) */}
-        {layoutMode === "swipe" && (
+        {layoutMode === "swipe" && (() => {
+          const swipePipeA = getNativePipelineForSlot(baselineSlot);
+          const swipePipeB =
+            swipeRightMode !== "delta" ? getNativePipelineForSlot(targetSlot) : null;
+          return (
           <Box ref={swipeBoxRef} sx={{ width: "100%", height: "100%", position: "relative" }}>
             <Box
               sx={{
@@ -1284,14 +1586,26 @@ export default function CompareWorkspace({
                 camera={camera}
                 onCameraChange={handleCameraChange}
                 onCameraEnd={handleCameraEnd}
+                nativePipeline={swipePipeA}
+                nativeVersion={swipePipeA ? pipelineVersion + swipePipeA.tsVersion : 0}
+                isAnimating={isAnimatingNow}
+                transitionDuration={animTransitionMs}
                 genFc={primaryResult?.genFc}
+                genValues={primaryResult?.genValues}
+                genVersion={primaryResult?.genVersion}
+                genMetric={genMetric}
+                genUnit={primaryResult?.genSummary?.unit}
                 txFc={primaryResult?.txFc}
+                txValues={primaryResult?.txValues}
+                txVersion={primaryResult?.txVersion}
+                txMetric={txMetric}
+                txUnit={primaryResult?.txSummary?.unit}
                 renderMode="raw_a"
                 deltaFlavor={deltaFlavor}
                 alphaFloor={alphaFloor}
                 showGenerators={showGenerators}
                 showTransmission={showTransmission}
-                loading={primaryResult?.loading}
+                loading={swipePipeA ? swipePipeA.loading && !swipePipeA.ready : primaryResult?.loading}
                 fitBoundsCmd={fitBoundsCmd}
                 onEntityClick={handleEntityClick}
               />
@@ -1310,13 +1624,26 @@ export default function CompareWorkspace({
                 camera={camera}
                 onCameraChange={handleCameraChange}
                 onCameraEnd={handleCameraEnd}
+                nativePipeline={swipePipeB}
+                nativeVersion={swipePipeB ? pipelineVersion + swipePipeB.tsVersion : 0}
+                isAnimating={isAnimatingNow}
+                transitionDuration={animTransitionMs}
                 genFc={primaryResult?.genFc}
+                genValues={primaryResult?.genValues}
+                genVersion={primaryResult?.genVersion}
+                genMetric={genMetric}
+                genUnit={primaryResult?.genSummary?.unit}
                 txFc={primaryResult?.txFc}
+                txValues={primaryResult?.txValues}
+                txVersion={primaryResult?.txVersion}
+                txMetric={txMetric}
+                txUnit={primaryResult?.txSummary?.unit}
                 renderMode={swipeRightMode}
                 deltaFlavor={deltaFlavor}
                 alphaFloor={alphaFloor}
                 showGenerators={showGenerators}
                 showTransmission={showTransmission}
+                loading={swipePipeB ? swipePipeB.loading && !swipePipeB.ready : primaryResult?.loading}
                 onEntityClick={handleEntityClick}
               />
             </Box>
@@ -1418,7 +1745,8 @@ export default function CompareWorkspace({
               </Box>
             </Box>
           </Box>
-        )}
+          );
+        })()}
 
         {/* MODE 3: N-Way Synchronized Native-Tiling Multi-Pane Grid */}
         {layoutMode === "grid" && (
@@ -1438,8 +1766,7 @@ export default function CompareWorkspace({
               const effFlavor = tile.deltaFlavor || deltaFlavor;
               const effStyle = tile.baseLayer ? basemapById(tile.baseLayer).style : mapStyle;
 
-              const pKey = pairKeyFor(slot.slot_id, effGenM, effTxM, effShowG, effShowT);
-              const pairRes = deltaResults[pKey] || primaryResult || {};
+              const pairRes = getPaneData(slot.slot_id, effGenM, effTxM, effShowG, effShowT);
 
               const resolvedMode =
                 tile.renderMode === "raw"
@@ -1451,6 +1778,9 @@ export default function CompareWorkspace({
                     : isBase
                       ? "raw_a"
                       : "delta";
+
+              const tileNativePipe =
+                resolvedMode !== "delta" ? getNativePipelineForSlot(slot) : null;
 
               const isIndependent = tile.cameraLink === "independent";
               const tileCam = isIndependent && tile.camera ? tile.camera : camera;
@@ -1496,14 +1826,26 @@ export default function CompareWorkspace({
                   onCameraEnd={(nextView) => {
                     if (!isIndependent) handleCameraEnd(nextView);
                   }}
+                  nativePipeline={tileNativePipe}
+                  nativeVersion={tileNativePipe ? pipelineVersion + tileNativePipe.tsVersion : 0}
+                  isAnimating={isAnimatingNow}
+                  transitionDuration={animTransitionMs}
                   genFc={pairRes.genFc}
+                  genValues={pairRes.genValues}
+                  genVersion={pairRes.genVersion}
+                  genMetric={effGenM}
+                  genUnit={pairRes.genSummary?.unit}
                   txFc={pairRes.txFc}
+                  txValues={pairRes.txValues}
+                  txVersion={pairRes.txVersion}
+                  txMetric={effTxM}
+                  txUnit={pairRes.txSummary?.unit}
                   renderMode={resolvedMode}
                   deltaFlavor={effFlavor}
                   alphaFloor={alphaFloor}
                   showGenerators={effShowG}
                   showTransmission={effShowT}
-                  loading={pairRes.loading}
+                  loading={tileNativePipe ? tileNativePipe.loading && !tileNativePipe.ready : pairRes.loading}
                   fitBoundsCmd={!isIndependent && isBase ? fitBoundsCmd : null}
                   onEntityClick={handleEntityClick}
                   resizing={isResizing}

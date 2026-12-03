@@ -39,6 +39,13 @@ import duckdb
 
 logger = logging.getLogger("gridsight.compare")
 
+# Per-connection caches for immutable static geometry and sorted timestamp axes
+# (avoids re-decoding 10k+ WKB geometries and re-scanning timestamps on every animation hour).
+_STATIC_ENTITIES_CACHE: dict[tuple[int, str, str], dict[str, dict[str, Any]]] = {}
+_TIMESTAMPS_CACHE: dict[tuple[int, str, str, str | None, str | None], list[datetime]] = {}
+_WINDOWS_CACHE: dict[tuple[int, str, str], dict[str, Any]] = {}
+_MAX_CACHE_ENTRIES = 64
+
 
 @dataclass
 class ScenarioSlice:
@@ -399,8 +406,14 @@ def _resolve_slice_window(
         return sl.start_ts, sl.end_ts, meta
     if sl.window_preset in ("", "full"):
         return meta["start_ts"], meta["end_ts"], meta
-    detected = detect_stress_windows(conn, lock, sl.project, sl.scenario)["windows"]
-    hit = detected.get(sl.window_preset) or detected.get("full")
+    wkey = (id(conn), sl.project, sl.scenario)
+    cached_w = _WINDOWS_CACHE.get(wkey)
+    if cached_w is None:
+        cached_w = detect_stress_windows(conn, lock, sl.project, sl.scenario)["windows"]
+        if len(_WINDOWS_CACHE) >= _MAX_CACHE_ENTRIES:
+            _WINDOWS_CACHE.clear()
+        _WINDOWS_CACHE[wkey] = cached_w
+    hit = cached_w.get(sl.window_preset) or cached_w.get("full")
     if hit:
         return hit.get("start_ts"), hit.get("end_ts"), meta
     return meta["start_ts"], meta["end_ts"], meta
@@ -769,6 +782,10 @@ def _fetch_static_entities(
     tbl = "generators" if layer_kind == "generators" else "branches"
     if tbl not in meta["tables"]:
         return {}
+    cache_key = (id(conn), schema, layer_kind)
+    cached = _STATIC_ENTITIES_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
     cols = [str(r[0]) for r in conn.execute(f'DESCRIBE "{schema}"."{tbl}"').fetchall()]
     idx = {c: i for i, c in enumerate(cols)}
     rows = conn.execute(f'SELECT * FROM "{schema}"."{tbl}"').fetchall()
@@ -788,7 +805,35 @@ def _fetch_static_entities(
             if key in idx:
                 props[key] = r[idx[key]]
         out[eid] = {"geometry": geom, "properties": props}
+    if len(_STATIC_ENTITIES_CACHE) >= _MAX_CACHE_ENTRIES:
+        _STATIC_ENTITIES_CACHE.clear()
+    _STATIC_ENTITIES_CACHE[cache_key] = out
     return out
+
+
+def _fetch_sorted_timestamps(
+    conn: duckdb.DuckDBPyConnection,
+    schema: str,
+    tbl: str,
+    start_ts: str | None,
+    end_ts: str | None,
+) -> list[datetime]:
+    cache_key = (id(conn), schema, tbl, start_ts, end_ts)
+    cached = _TIMESTAMPS_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+    w_sql, w_p = _where_window(start_ts, end_ts)
+    ts_list = [
+        r[0]
+        for r in conn.execute(
+            f'SELECT DISTINCT timestamp FROM "{schema}"."{tbl}" WHERE {w_sql} ORDER BY timestamp',
+            w_p,
+        ).fetchall()
+    ]
+    if len(_TIMESTAMPS_CACHE) >= _MAX_CACHE_ENTRIES:
+        _TIMESTAMPS_CACHE.clear()
+    _TIMESTAMPS_CACHE[cache_key] = ts_list
+    return ts_list
 
 
 def compute_spatial_delta(
@@ -802,6 +847,7 @@ def compute_spatial_delta(
     alignment: str = "summary",      # exact | day_of_year | sun_sat_window | summary
     agg_mode: str = "mean",          # timestamp | mean | peak | sum
     step_index: int = 0,
+    include_geometry: bool = True,
 ) -> dict[str, Any]:
     """Compute Union-Topology spatial delta GeoJSON (Target B − Baseline A)."""
     eff_metric = metric or ("generation" if layer_kind == "generators" else "loading_pct")
@@ -823,26 +869,16 @@ def compute_spatial_delta(
         if alignment != "summary" and agg_mode == "timestamp":
             ts_tbl_a = "line_flow" if layer_kind == "transmission" else ("generation" if "generation" in meta_a["tables"] else "availability")
             ts_tbl_b = "line_flow" if layer_kind == "transmission" else ("generation" if "generation" in meta_b["tables"] else "availability")
-            ts_list_a: list[datetime] = []
-            ts_list_b: list[datetime] = []
-            if ts_tbl_a in meta_a["tables"]:
-                wa, pa = _where_window(start_a, end_a)
-                ts_list_a = [
-                    r[0]
-                    for r in conn.execute(
-                        f'SELECT DISTINCT timestamp FROM "{meta_a["schema_name"]}"."{ts_tbl_a}" WHERE {wa} ORDER BY timestamp',
-                        pa,
-                    ).fetchall()
-                ]
-            if ts_tbl_b in meta_b["tables"]:
-                wb, pb = _where_window(start_b, end_b)
-                ts_list_b = [
-                    r[0]
-                    for r in conn.execute(
-                        f'SELECT DISTINCT timestamp FROM "{meta_b["schema_name"]}"."{ts_tbl_b}" WHERE {wb} ORDER BY timestamp',
-                        pb,
-                    ).fetchall()
-                ]
+            ts_list_a = (
+                _fetch_sorted_timestamps(conn, meta_a["schema_name"], ts_tbl_a, start_a, end_a)
+                if ts_tbl_a in meta_a["tables"]
+                else []
+            )
+            ts_list_b = (
+                _fetch_sorted_timestamps(conn, meta_b["schema_name"], ts_tbl_b, start_b, end_b)
+                if ts_tbl_b in meta_b["tables"]
+                else []
+            )
             aligned = _aligned_timestamps(ts_list_a, ts_list_b, alignment)
             total_steps = len(aligned)
             if aligned:
@@ -855,7 +891,13 @@ def compute_spatial_delta(
             conn, meta_a, layer_kind=layer_kind, metric=eff_metric,
             start_ts=start_a, end_ts=end_a, agg_mode=agg_mode, target_ts=ts_a_match,
         )
-        vals_b = _fetch_entity_metric_values(
+        same_query = (
+            meta_a["schema_name"] == meta_b["schema_name"]
+            and start_a == start_b
+            and end_a == end_b
+            and ts_a_match == ts_b_match
+        )
+        vals_b = vals_a if same_query else _fetch_entity_metric_values(
             conn, meta_b, layer_kind=layer_kind, metric=eff_metric,
             start_ts=start_b, end_ts=end_b, agg_mode=agg_mode, target_ts=ts_b_match,
         )
@@ -900,6 +942,7 @@ def compute_spatial_delta(
         max_abs = 0.0
 
     features: list[dict[str, Any]] = []
+    values_map: dict[str, list[Any]] = {}
     min_delta = 0.0
     max_delta = 0.0
     for eid, ent, va, vb, delta, lifecycle in raw_records:
@@ -907,42 +950,59 @@ def compute_spatial_delta(
         max_delta = max(max_delta, delta)
         pct_delta = ((delta / abs(va)) * 100.0) if abs(va) > 1e-6 else None
         norm_abs = min(1.0, abs(delta) / scale_ref) if scale_ref > 0 else 0.0
-        props = {
-            **ent["properties"],
-            "val_a": round(va, 4),
-            "val_b": round(vb, 4),
-            "delta": round(delta, 4),
-            "abs_delta": round(abs(delta), 4),
-            "pct_delta": round(pct_delta, 2) if pct_delta is not None else None,
-            "norm_delta": round(norm_abs, 4),
-            "lifecycle": lifecycle,
-            "unit": unit,
+        r_va = round(va, 4)
+        r_vb = round(vb, 4)
+        r_d = round(delta, 4)
+        r_pct = round(pct_delta, 2) if pct_delta is not None else None
+        r_norm = round(norm_abs, 4)
+        if include_geometry:
+            props = {
+                **ent["properties"],
+                "val_a": r_va,
+                "val_b": r_vb,
+                "delta": r_d,
+                "abs_delta": round(abs(delta), 4),
+                "pct_delta": r_pct,
+                "norm_delta": r_norm,
+                "lifecycle": lifecycle,
+                "unit": unit,
+            }
+            features.append({"type": "Feature", "geometry": ent["geometry"], "properties": props})
+        else:
+            values_map[eid] = [r_va, r_vb, r_d, r_pct, r_norm]
+
+    summary = {
+        "baseline": {"slot_id": baseline.slot_id, "label": baseline.label, "scenario": baseline.scenario},
+        "target": {"slot_id": target.slot_id, "label": target.label, "scenario": target.scenario},
+        "layer_kind": layer_kind,
+        "metric": eff_metric,
+        "unit": unit,
+        "alignment": alignment,
+        "agg_mode": agg_mode,
+        "aligned_label": aligned_label,
+        "ts_a": _iso(ts_a_match),
+        "ts_b": _iso(ts_b_match),
+        "total_steps": total_steps,
+        "count_common": counts["common"],
+        "count_added": counts["added"],
+        "count_retired": counts["retired"],
+        "min_delta": round(min_delta, 4),
+        "max_delta": round(max_delta, 4),
+        "p95_abs_delta": round(scale_ref, 4),
+        "max_abs_delta": round(max_abs, 4),
+    }
+
+    if not include_geometry:
+        return {
+            "values_only": True,
+            "values": values_map,
+            "summary": summary,
         }
-        features.append({"type": "Feature", "geometry": ent["geometry"], "properties": props})
 
     return {
         "type": "FeatureCollection",
         "features": features,
-        "summary": {
-            "baseline": {"slot_id": baseline.slot_id, "label": baseline.label, "scenario": baseline.scenario},
-            "target": {"slot_id": target.slot_id, "label": target.label, "scenario": target.scenario},
-            "layer_kind": layer_kind,
-            "metric": eff_metric,
-            "unit": unit,
-            "alignment": alignment,
-            "agg_mode": agg_mode,
-            "aligned_label": aligned_label,
-            "ts_a": _iso(ts_a_match),
-            "ts_b": _iso(ts_b_match),
-            "total_steps": total_steps,
-            "count_common": counts["common"],
-            "count_added": counts["added"],
-            "count_retired": counts["retired"],
-            "min_delta": round(min_delta, 4),
-            "max_delta": round(max_delta, 4),
-            "p95_abs_delta": round(scale_ref, 4),
-            "max_abs_delta": round(max_abs, 4),
-        },
+        "summary": summary,
     }
 
 

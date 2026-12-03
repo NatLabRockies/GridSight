@@ -212,6 +212,17 @@ def test_union_topology_spatial_delta_and_entity_series(tmp_path: Path):
         assert by_id["coal_old"]["delta"] == pytest.approx(-40.0)
         assert 0.0 <= by_id["pv_1"]["norm_delta"] <= 1.0
 
+        # Lightweight values-only mode skips GeoJSON geometry serialization
+        values_only = compute_spatial_delta(
+            conn, lock, base, tgt,
+            layer_kind="generators", metric="generation",
+            alignment="sun_sat_window", agg_mode="timestamp", step_index=12,
+            include_geometry=False,
+        )
+        assert values_only["values_only"] is True
+        assert values_only["values"]["batt_new"][2] == pytest.approx(20.0)
+        assert "features" not in values_only
+
         # Multi-scenario entity series aligned Sun–Sat with B - A residual
         ser = compute_entity_series(conn, lock, [base, tgt], entity_id="pv_1", table_name="generation", alignment="sun_sat_window")
         assert len(ser["series"]) == 2

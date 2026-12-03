@@ -325,14 +325,53 @@ export function reconcileGridLayout(currentLayout, slotIds, preset = "even") {
   return valid ? currentLayout : buildGridPresetLayout(ids, preset);
 }
 
+const TX_LOADING_STOPS = [
+  [0.0, [70, 130, 180]],   // idle steel-blue
+  [0.25, [76, 175, 80]],   // normal green
+  [0.55, [139, 195, 74]],  // moderate light-green
+  [0.75, [255, 235, 59]],  // elevated yellow
+  [0.88, [255, 152, 0]],   // high orange
+  [0.96, [244, 67, 54]],   // near limit red
+  [1.0, [183, 28, 28]],    // overloaded dark red
+];
+
+function sampleTxLoadingRgb(frac) {
+  const t = clamp(Number(frac) || 0, 0, 1);
+  for (let i = 1; i < TX_LOADING_STOPS.length; i++) {
+    const [t1, c1] = TX_LOADING_STOPS[i];
+    if (t <= t1) {
+      const [t0, c0] = TX_LOADING_STOPS[i - 1];
+      const u = (t - t0) / Math.max(t1 - t0, 1e-6);
+      return [lerp(c0[0], c1[0], u), lerp(c0[1], c1[1], u), lerp(c0[2], c1[2], u)];
+    }
+  }
+  return TX_LOADING_STOPS[TX_LOADING_STOPS.length - 1][1];
+}
+
+function txLoadingFraction(props, val, metric) {
+  const absVal = Math.abs(Number(val) || 0);
+  if (metric === "loading_pct" || props?.unit === "%") {
+    return clamp(absVal / 100.0, 0, 1.2);
+  }
+  const rating = Number(props?.rating_mw || 0);
+  if (rating > 0) return clamp(absVal / rating, 0, 1.2);
+  return clamp(absVal / 500.0, 0, 1.2);
+}
+
 /**
  * Raw (single-scenario) fill/stroke RGBA for a feature in Curtain Swipe A/B
- * or Multi-Pane "Raw" mode. Keeps native technology / voltage colors and
- * scales alpha smoothly with value magnitude.
+ * or Multi-Pane "Raw" mode.
+ *
+ * Uses deterministic physical scales (never a per-hour maxRef that shifts
+ * between day and night):
+ *   - Generators: transparent (alpha 0) when generation ~ 0 MW (e.g. solar at
+ *     night), crisp native technology color at steady opacity when active.
+ *   - Transmission: physical loading ramp (idle steel-blue -> green -> yellow
+ *     -> orange -> red) matching TransmissionLayer.js.
  */
 export function rawFeatureColor(
   props,
-  { layerKind = "generators", valueField = "val_b", maxRef = 100 } = {},
+  { layerKind = "generators", valueField = "val_b", metric = null } = {},
 ) {
   const lifecycle = props?.lifecycle || "common";
   // If viewing Baseline A, an "added" (B-only) asset does not exist in A.
@@ -342,43 +381,51 @@ export function rawFeatureColor(
 
   const val = Number(props?.[valueField] ?? 0);
   const absVal = Math.abs(val);
-  const ref = Math.max(Number(maxRef) || 1, 1e-3);
-  const t = clamp(absVal / ref, 0, 1);
 
   if (layerKind === "transmission") {
-    const baseRgb = VOLTAGE_RGB[props?.voltage_class] || [140, 165, 195];
-    const alpha = Math.round(clamp(70 + Math.pow(t, 0.7) * 185, 70, 255));
-    return [baseRgb[0], baseRgb[1], baseRgb[2], alpha];
+    const frac = txLoadingFraction(props, val, metric);
+    if (absVal < 0.05) {
+      return [70, 130, 180, 75];
+    }
+    const rgb = sampleTxLoadingRgb(frac);
+    const alpha = Math.round(clamp(105 + Math.min(frac, 1) * 145, 105, 250));
+    return [rgb[0], rgb[1], rgb[2], alpha];
   }
 
   const baseRgb = TECH_RGB[props?.display_group] || [160, 168, 184];
-  const alpha = Math.round(clamp(85 + Math.pow(t, 0.6) * 170, 85, 255));
-  return [baseRgb[0], baseRgb[1], baseRgb[2], alpha];
+  // Offline / nighttime solar (output ~ 0 MW): fade completely out rather than
+  // leaving a dim solid dot on the map.
+  if (absVal < 0.1) {
+    return [baseRgb[0], baseRgb[1], baseRgb[2], 0];
+  }
+  return [baseRgb[0], baseRgb[1], baseRgb[2], 230];
 }
 
 /**
- * Pixel radius for a generator in Raw mode.
+ * Deterministic pixel radius for a generator in Raw mode.
+ * Shrinks cleanly to 0 px when output ~ 0 MW (e.g. solar at night) and scales
+ * strictly by sqrt(|MW|) so non-solar plants never jump when solar turns off.
  */
 export function rawGeneratorRadius(props, { valueField = "val_b" } = {}) {
   const lifecycle = props?.lifecycle || "common";
   if (valueField === "val_a" && lifecycle === "added") return 0;
   if (valueField === "val_b" && lifecycle === "retired") return 0;
-  const val = Math.abs(Number(props?.[valueField] ?? 0));
-  const cap = Number(props?.capacity_mw || 0);
-  const basis = Math.max(val, cap * 0.25, 1);
-  return clamp(2.5 + Math.sqrt(basis) * 0.3, 2.5, 14);
+  const absVal = Math.abs(Number(props?.[valueField] ?? 0));
+  if (absVal < 0.1) return 0;
+  return clamp(1.8 + Math.sqrt(absVal) * 0.42, 1.8, 15.5);
 }
 
 /**
- * Pixel width for a transmission line in Raw mode.
+ * Deterministic pixel width for a transmission line in Raw mode based on
+ * physical thermal loading fraction (0..100%).
  */
-export function rawLineWidth(props, { valueField = "val_b", maxRef = 100 } = {}) {
+export function rawLineWidth(props, { valueField = "val_b", metric = null } = {}) {
   const lifecycle = props?.lifecycle || "common";
   if (valueField === "val_a" && lifecycle === "added") return 0;
   if (valueField === "val_b" && lifecycle === "retired") return 0;
-  const val = Math.abs(Number(props?.[valueField] ?? 0));
-  const t = clamp(val / Math.max(Number(maxRef) || 1, 1e-3), 0, 1);
-  return clamp(1.0 + t * 4.5, 1.0, 5.8);
+  const val = Number(props?.[valueField] ?? 0);
+  const frac = Math.min(txLoadingFraction(props, val, metric), 1.0);
+  return clamp(1.0 + frac * 4.2, 1.0, 5.5);
 }
 
 /**
