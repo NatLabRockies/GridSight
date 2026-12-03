@@ -19,6 +19,7 @@
  */
 
 import { makeFrameKey } from './chartFrameId.js';
+import { serializeCompareConfig } from './compareStyling.js';
 
 export const VIEW_STATE_VERSION = 1;
 
@@ -60,6 +61,7 @@ export function captureViewState({
   legendOpen,
   extensions,
   controls,
+  compare,
 } = {}) {
   // Deep clone object-shaped state so later mutations don't reach back
   // into the captured snapshot.
@@ -132,6 +134,10 @@ export function captureViewState({
     // restores them (e.g. Sector = Data Center). Shape:
     //   { extName, project, scenario, values: { controlName: value } }
     controls: controls ?? null,
+    // Cross-Scenario Comparison workspace snapshot (null when inactive).
+    compare: compare?.active && compare?.config
+      ? { active: true, config: serializeCompareConfig(compare.config) }
+      : null,
   };
 }
 
@@ -154,7 +160,7 @@ export function applyViewState(blob, dispatchers = {}) {
     setGenericLayerVisibility, setGenericLayerLocalStyle,
     updateClockState, setOpenScenarioCharts, setAiAnchorModes,
     setSidebarMode, setExpandedExt, setLegendOpen, mapRef,
-    applyExtensionStates, applyInputControls,
+    applyExtensionStates, applyInputControls, applyCompareState,
     flyDurationMs = 1000,
   } = dispatchers;
 
@@ -236,6 +242,14 @@ export function applyViewState(blob, dispatchers = {}) {
     if (setLegendOpen) setLegendOpen(!!blob.ui.legendOpen);
   }
 
+  if (applyCompareState) {
+    if (blob.compare?.active && blob.compare?.config) {
+      applyCompareState({ active: true, config: blob.compare.config });
+    } else {
+      applyCompareState({ active: false, config: null });
+    }
+  }
+
   // Map viewport last — animated `flyTo` if the map is mounted and the
   // duration is positive, else instant via setViewState. Do this AFTER
   // state mutations so the new layers are already requesting render
@@ -295,5 +309,8 @@ export function viewStateMatches(blobA, blobB) {
   // Extension on/off — sort to ignore order.
   const extSig = (b) => [...(b.extensions?.enabled || [])].sort().join('|');
   if (extSig(blobA) !== extSig(blobB)) return false;
+  if (JSON.stringify(blobA.compare || null) !== JSON.stringify(blobB.compare || null)) {
+    return false;
+  }
   return true;
 }

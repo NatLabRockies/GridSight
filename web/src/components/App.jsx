@@ -77,6 +77,7 @@ import {
   invalidateCachePrefix,
 } from "../lib/loaders.js";
 import { captureViewState, applyViewState } from "../lib/viewState.js";
+import { decodeCompareSlotParam } from "../lib/compareStyling.js";
 import { TimeseriesBuffer } from "../lib/TimeseriesBuffer.js";
 import useChartDAG from "../lib/useChartDAG.js";
 import { useCategoryColors } from "../lib/categoryColors.jsx";
@@ -115,6 +116,7 @@ const ScenarioChartsPanel = lazy(() => import("./charts/ScenarioChartsPanel.jsx"
 const AiChartPanel = lazy(() => import("./charts/AiChartPanel.jsx"));
 const BuiltinTimeseriesPanel = lazy(() => import("./charts/BuiltinTimeseriesPanel.jsx"));
 const ExtensionPanelHost = lazy(() => import("./controllers/ExtensionPanelHost.jsx"));
+const CompareWorkspace = lazy(() => import("./compare/CompareWorkspace.jsx"));
 import ChartTrayContainer from './shell/ChartTrayContainer.jsx';
 import ChartsMenu from './shell/ChartsMenu.jsx';
 import ChartDocks from './shell/ChartDocks.jsx';
@@ -212,6 +214,17 @@ export function App() {
     const params = new URLSearchParams(window.location.search);
     return params.get('view') || 'full'; // 'full', 'chartTray', 'display'
   });
+  const [popoutCompareSpec] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    return decodeCompareSlotParam(params.get('compareSlot'));
+  });
+  const [compareOpen, setCompareOpen] = useState(false);
+  const [compareConfig, setCompareConfig] = useState(null);
+  const [compareMountKey, setCompareMountKey] = useState(0);
+  const compareOpenRef = useRef(false);
+  compareOpenRef.current = compareOpen;
+  const compareConfigRef = useRef(null);
+  compareConfigRef.current = compareConfig;
   const isDisplay = windowRole === 'display' || viewMode === 'display';
   const isController = windowRole === 'controller';
 
@@ -1423,6 +1436,10 @@ export function App() {
       legendOpen: legendOpenRef.current,
       extensions,
       controls,
+      compare: {
+        active: compareOpenRef.current,
+        config: compareConfigRef.current,
+      },
     });
   };
   // ── MCP control channel ───────────────────────────────────────────────────
@@ -1759,6 +1776,11 @@ export function App() {
         console.warn('[App] applyInputControls failed:', e);
       }
     },
+    applyCompareState: ({ active, config }) => {
+      setCompareConfig(config || null);
+      setCompareOpen(!!active);
+      if (active) setCompareMountKey((k) => k + 1);
+    },
   };
 
   // ── Render ────────────────────────────────────────────────────────────────
@@ -1778,6 +1800,19 @@ export function App() {
   // interaction state) and was intentionally skipped in this pass.
 
   const sessionColor = bus.getSessionColor();
+
+  // Pop-out synced compare pane (?compareSlot=...) for multi-monitor layouts
+  if (popoutCompareSpec?.slot) {
+    return (
+      <Suspense fallback={null}>
+        <CompareWorkspace
+          baseLayer={BaseLayer}
+          initialViewState={viewState}
+          popoutSpec={popoutCompareSpec}
+        />
+      </Suspense>
+    );
+  }
 
   return (
     <Box sx={{
@@ -1875,6 +1910,8 @@ export function App() {
               onApplyChapter={handleApplyPerspective}
               onCapture={() => captureLiveStateRef.current?.()}
               onGiveControlOpen={() => ui.setGiveControlOpen(true)}
+              compareOpen={compareOpen}
+              onOpenCompare={() => setCompareOpen((v) => !v)}
             />
           )}
           <Divider />
@@ -2076,6 +2113,18 @@ export function App() {
         />
       </MapView>
       <ViewportDebugHUD mapRef={mapRef} />
+      {compareOpen && (
+        <Suspense fallback={null}>
+          <CompareWorkspace
+            key={compareMountKey}
+            baseLayer={BaseLayer}
+            initialViewState={viewState}
+            initialConfig={compareConfig}
+            onConfigChange={setCompareConfig}
+            onExit={() => setCompareOpen(false)}
+          />
+        </Suspense>
+      )}
       {!isDisplay && <ChatPanel open={ui.state.chatOpen} onClose={() => ui.setChatOpen(false)} chartDAG={chartDAG} webgpu={gpuCapabilities.webgpu} onInputControlChanged={handleAIInputControlChanged} onLayerStyleChanged={handleAILayerStyleChanged} onLayerVisibilityChanged={handleAILayerVisibilityChanged} onCrossLayerConfig={handleAICrossLayerConfig} onApplyPerspective={handleAIApplyPerspective} onCreatePerspective={handleAICreatePerspective} onApplyStory={handleAIApplyStory} onSwitchScenario={handleAISwitchScenario} onHoverChart={handleAIHoverChart} anchoredLayers={map.state.anchoredLayers} anchoredCharts={map.state.anchoredCharts} activeExtensions={ui.state.expandedExt ? [ui.state.expandedExt] : extensions.filter(e => e.state !== "disabled").map(e => e.name)} activeProject={scenarioState?.project || null} pendingMessage={layout.state.chatPendingMessage} onPendingMessageConsumed={() => layout.setChatPendingMessage(null)} suggestedPrompts={activeStoryPrompts} activeStoryId={layout.state.activeStory} activePerspectiveId={layout.state.activePerspective} visibleLayerIds={Object.entries(map.state.visibility).filter(([, v]) => v).map(([k]) => Number(k))} onExpandedChange={setChatDrawerExpanded} trayInset={trayWidth} />}
       {layout.state.previewSource && <DataPreviewPanel source={layout.state.previewSource} onClose={() => layout.setPreviewSource(null)} />}
       <DialogsHost

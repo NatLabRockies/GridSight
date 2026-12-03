@@ -2059,5 +2059,86 @@ def link_project_workspace(project: str, path: str) -> dict:
     return r.json()
 
 
+@mcp.tool()
+def detect_stress_windows(project: str, scenario: str) -> dict:
+    """Auto-detect Sunday–Saturday stress weeks (peak load, min net load, peak VRE
+    curtailment, peak transmission congestion) for a scenario in DuckDB."""
+    r = _call("get", f"/api/compare/windows/{project}/{scenario}")
+    r.raise_for_status()
+    return r.json()
+
+
+@mcp.tool()
+def get_comparison_scorecard(
+    slots: list[dict],
+    baseline_slot_id: str | None = None,
+) -> dict:
+    """Compute an N-way Bulk PCM KPI Scorecard across multiple ScenarioSlice slots
+    (each with project, scenario, optional window_preset/start_ts/end_ts/label)
+    plus signed deltas vs. the baseline slot."""
+    r = _call(
+        "post",
+        "/api/compare/scorecard",
+        json={"slots": slots, "baseline_slot_id": baseline_slot_id},
+    )
+    r.raise_for_status()
+    return r.json()
+
+
+@mcp.tool()
+def get_comparison_delta(
+    baseline: dict,
+    target: dict,
+    layer_kind: str = "generators",
+    metric: str | None = None,
+    alignment: str = "summary",
+    agg_mode: str = "mean",
+    step_index: int = 0,
+) -> dict:
+    """Compute Union-Topology spatial deltas (Target B − Baseline A) with
+    common/added/retired lifecycle flags and normalized |Δ| for Alpha-Emphasis
+    Dimming or diverging colormaps."""
+    r = _call(
+        "post",
+        "/api/compare/delta",
+        json={
+            "baseline": baseline,
+            "target": target,
+            "layer_kind": layer_kind,
+            "metric": metric,
+            "alignment": alignment,
+            "agg_mode": agg_mode,
+            "step_index": step_index,
+        },
+    )
+    r.raise_for_status()
+    return r.json()
+
+
+@mcp.tool()
+def get_comparison_entity_series(
+    slots: list[dict],
+    entity_id: str,
+    table_name: str = "generation",
+    alignment: str = "sun_sat_window",
+    baseline_slot_id: str | None = None,
+) -> dict:
+    """Return N-slot aligned timeseries + B − A residual traces for a specific
+    generator, transmission line, or asset across comparison slices."""
+    r = _call(
+        "post",
+        "/api/compare/entity-series",
+        json={
+            "slots": slots,
+            "entity_id": entity_id,
+            "table_name": table_name,
+            "alignment": alignment,
+            "baseline_slot_id": baseline_slot_id,
+        },
+    )
+    r.raise_for_status()
+    return r.json()
+
+
 if __name__ == "__main__":
     mcp.run()

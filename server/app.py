@@ -280,6 +280,7 @@ if os.environ.get("GRIDSIGHT_DESKTOP") == "1":
 from routes import (  # noqa: E402
     ai,
     category_maps,
+    compare,
     datasets,
     extensions,
     geometry,
@@ -311,6 +312,7 @@ app.include_router(layers.router)
 app.include_router(category_maps.router)
 app.include_router(plugins.router)
 app.include_router(workflows.router)
+app.include_router(compare.router)
 app.include_router(extensions.router)
 app.include_router(perspectives.router)
 app.include_router(preferences.router)

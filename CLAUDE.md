@@ -21,6 +21,21 @@ preview tools, with independent groups so a change can be verified without runni
 everything. Run it after touching frontend interactivity or MCP control, and add a
 checklist item there whenever you build a new interaction.
 
+### Feature walkthrough stories (development rule)
+Whenever implementing a new user-facing feature, workspace mode, visualization
+flavor, or analytical drawer, **create or update a Feature Walkthrough Story** so
+a human reviewer or AI agent can step through every capability via the Story
+Playback bar (`←` / `→`) or MCP tools (see `AGENTS.md` for full standards):
+- Add an idempotent seeder in `scripts/seed_<feature>_story.py` (modeled on
+  `scripts/seed_compare_story.py` and `scripts/seed_demo_story.py`) with a
+  Story `guiding_prompt` and per-chapter `narration` + `suggested_prompts`.
+- Export a portable bundle to `examples/stories/<feature>.gridsight-story.json`
+  via `GET /api/stories/{id}/export`, and seed it into the local backend during
+  verification.
+- Wire new workspace/panel state into `web/src/lib/viewState.js` (`captureViewState`
+  / `applyViewState`) and keep overlay workspaces below `ChartFrame` (`zIndex: 1400`)
+  so `StoryPlaybackPanel` stays interactive on every chapter.
+
 ### Package management
 - **Server:** `uv` (Python) — `cd server && uv sync`
 - **Frontend:** `bun` — `cd web && bun install`

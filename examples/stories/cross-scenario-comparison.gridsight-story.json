@@ -1,0 +1,596 @@
+{
+  "format": "gridsight.story",
+  "version": 2,
+  "story": {
+    "name": "Cross-Scenario Comparison Walkthrough",
+    "description": "Interactive 8-chapter tour of GridSight's N-way Cross-Scenario Comparison workspace across CATS-TEST (Base System, 2012 Prep, and 2019 OpFlow Solved): Alpha-Emphasis Dimming, Diverging ramps, Curtain Swipe, Sun\u2013Sat stress weeks, Synchronized Multi-Pane Grid + Pop-Out, Bulk PCM KPI Scorecard, and Plotly asset residual drilldown.",
+    "guiding_prompt": "You are guiding an operator or automated verifier through GridSight's Cross-Scenario Comparison feature using the CATS-TEST California dataset (2,149 generators, 10,816 transmission branches across 3 pipeline stages: cats-base-system, weather-2012-prep, and weather-2019-opflow). Each chapter demonstrates a distinct comparison layout, delta visual flavor, time-alignment mode, or analytical drawer. Highlight lossless load-sign and negative-generation storage accounting, union-topology lifecycle markers (common/added/retired), and how multi-monitor pop-out tabs sync viewport and relative clock via StateBus."
+  },
+  "steps": [
+    {
+      "sort_order": 1,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Start on the standard GridSight map centered on California. From the sidebar header, click 'Compare Scenarios' \u2014 or advance to the next chapter to launch the Cross-Scenario Comparison workspace automatically.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "What scenarios are registered in CATS-TEST?",
+        "Detect the Sun\u2013Sat stress windows for CATS-TEST/weather-2019-opflow."
+      ],
+      "perspective": {
+        "name": "1. Baseline Map Overview",
+        "description": "Single-scenario California map before entering Cross-Scenario Comparison mode.",
+        "config": {
+          "version": 1,
+          "view": {
+            "latitude": 37.2,
+            "longitude": -119.5,
+            "zoom": 5.4,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "basemap": "dark-matter",
+          "scenario": {
+            "project": "CATS-TEST",
+            "scenario": "weather-2019-opflow"
+          },
+          "compare": null
+        }
+      }
+    },
+    {
+      "sort_order": 2,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Single Delta (B \u2212 A) comparing Weather 2012 Prep (Baseline A) against Weather 2019 OpFlow Solved (Target B). Alpha-Emphasis Dimming keeps native GAT technology colors while fading unchanged units to the alpha floor (28) and outlining increases in red / decreases in blue.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Which generators show the largest mean generation delta between weather-2012-prep and weather-2019-opflow?",
+        "Explain how Alpha-Emphasis Dimming highlights differences without losing fuel-type colors."
+      ],
+      "perspective": {
+        "name": "2. Single Delta (B \u2212 A) \u00b7 Alpha Dimming",
+        "description": "Alpha-Emphasis Dimming preserves native technology/voltage colors while dimming unchanged assets.",
+        "config": {
+          "version": 1,
+          "view": {
+            "latitude": 37.2,
+            "longitude": -119.5,
+            "zoom": 5.4,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "basemap": "dark-matter",
+          "scenario": {
+            "project": "CATS-TEST",
+            "scenario": "weather-2019-opflow"
+          },
+          "compare": {
+            "active": true,
+            "config": {
+              "version": 1,
+              "layoutMode": "delta",
+              "alignment": "summary",
+              "aggMode": "mean",
+              "stepIndex": 0,
+              "deltaFlavor": "alpha_emphasis",
+              "alphaFloor": 28,
+              "genMetric": "generation",
+              "txMetric": "loading_pct",
+              "showGenerators": true,
+              "showTransmission": true,
+              "baselineSlotId": "slot-prep",
+              "targetSlotId": "slot-solved",
+              "paneModes": {},
+              "dividerPct": 50,
+              "swipeRightMode": "raw_b",
+              "scorecardOpen": false,
+              "selectedEntity": null,
+              "slots": [
+                {
+                  "slot_id": "slot-prep",
+                  "project": "CATS-TEST",
+                  "scenario": "weather-2012-prep",
+                  "label": "Weather 2012 (Prep)",
+                  "window_preset": "full",
+                  "start_ts": null,
+                  "end_ts": null
+                },
+                {
+                  "slot_id": "slot-solved",
+                  "project": "CATS-TEST",
+                  "scenario": "weather-2019-opflow",
+                  "label": "Weather 2019 (OpFlow Solved)",
+                  "window_preset": "full",
+                  "start_ts": null,
+                  "end_ts": null
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "sort_order": 3,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Switch to the Diverging (Blue/Red) flavor to inspect signed differences at a glance: cool blue indicates decreases, neutral gray is unchanged, and vivid red-orange highlights increases. Try switching between Diverging, Normalized %, and Signed \u0394 MW in the top bar.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Compare mean transmission loading vs. peak transmission loading across California corridors.",
+        "How does Normalized % differ from Signed \u0394 MW for comparing small and large plants?"
+      ],
+      "perspective": {
+        "name": "3. Diverging Ramp & Transmission Congestion",
+        "description": "Classic blue-to-red diverging ramp across both generators and transmission corridors.",
+        "config": {
+          "version": 1,
+          "view": {
+            "latitude": 37.2,
+            "longitude": -119.5,
+            "zoom": 5.4,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "basemap": "dark-matter",
+          "scenario": {
+            "project": "CATS-TEST",
+            "scenario": "weather-2019-opflow"
+          },
+          "compare": {
+            "active": true,
+            "config": {
+              "version": 1,
+              "layoutMode": "delta",
+              "alignment": "summary",
+              "aggMode": "mean",
+              "stepIndex": 0,
+              "deltaFlavor": "diverging",
+              "alphaFloor": 28,
+              "genMetric": "generation",
+              "txMetric": "abs_flow_mw",
+              "showGenerators": true,
+              "showTransmission": true,
+              "baselineSlotId": "slot-prep",
+              "targetSlotId": "slot-solved",
+              "paneModes": {},
+              "dividerPct": 50,
+              "swipeRightMode": "raw_b",
+              "scorecardOpen": false,
+              "selectedEntity": null,
+              "slots": [
+                {
+                  "slot_id": "slot-prep",
+                  "project": "CATS-TEST",
+                  "scenario": "weather-2012-prep",
+                  "label": "Weather 2012 (Prep)",
+                  "window_preset": "full",
+                  "start_ts": null,
+                  "end_ts": null
+                },
+                {
+                  "slot_id": "slot-solved",
+                  "project": "CATS-TEST",
+                  "scenario": "weather-2019-opflow",
+                  "label": "Weather 2019 (OpFlow Solved)",
+                  "window_preset": "full",
+                  "start_ts": null,
+                  "end_ts": null
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "sort_order": 4,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Curtain Swipe stacks two camera-linked MapLibre + deck.gl views with a draggable divider. Drag the handle left and right to sweep between Baseline A (Weather 2012 Prep) and Target B (Weather 2019 OpFlow Solved), or toggle the right curtain between Raw and \u0394.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Summarize the regional generation differences visible across Northern vs. Southern California."
+      ],
+      "perspective": {
+        "name": "4. Curtain Swipe (A | B)",
+        "description": "Draggable vertical curtain comparing Raw Baseline A on the left against Target B on the right.",
+        "config": {
+          "version": 1,
+          "view": {
+            "latitude": 37.2,
+            "longitude": -119.5,
+            "zoom": 5.4,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "basemap": "dark-matter",
+          "scenario": {
+            "project": "CATS-TEST",
+            "scenario": "weather-2019-opflow"
+          },
+          "compare": {
+            "active": true,
+            "config": {
+              "version": 1,
+              "layoutMode": "swipe",
+              "alignment": "summary",
+              "aggMode": "mean",
+              "stepIndex": 0,
+              "deltaFlavor": "alpha_emphasis",
+              "alphaFloor": 28,
+              "genMetric": "generation",
+              "txMetric": "loading_pct",
+              "showGenerators": true,
+              "showTransmission": true,
+              "baselineSlotId": "slot-prep",
+              "targetSlotId": "slot-solved",
+              "paneModes": {},
+              "dividerPct": 50,
+              "swipeRightMode": "raw_b",
+              "scorecardOpen": false,
+              "selectedEntity": null,
+              "slots": [
+                {
+                  "slot_id": "slot-prep",
+                  "project": "CATS-TEST",
+                  "scenario": "weather-2012-prep",
+                  "label": "Weather 2012 (Prep)",
+                  "window_preset": "full",
+                  "start_ts": null,
+                  "end_ts": null
+                },
+                {
+                  "slot_id": "slot-solved",
+                  "project": "CATS-TEST",
+                  "scenario": "weather-2019-opflow",
+                  "label": "Weather 2019 (OpFlow Solved)",
+                  "window_preset": "full",
+                  "start_ts": null,
+                  "end_ts": null
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "sort_order": 5,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Auto-detected Sunday\u2013Saturday stress windows align Peak Load Week against Min Net Load Week by relative hour offset (Sun 14:00, +14h). Scrub the relative-hour slider or press Play to animate hour-by-hour spatial deltas even when scenarios span different calendar dates or weather years.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "What are the detected Peak Load, Min Net Load, Peak Curtailment, and Peak Congestion weeks for weather-2019-opflow?",
+        "Show the generator curtailment deltas during midday solar hours."
+      ],
+      "perspective": {
+        "name": "5. Sun\u2013Sat Stress-Week Hourly Alignment",
+        "description": "Sun\u2013Sat aligned stress windows scrubbed hour-by-hour with the relative clock.",
+        "config": {
+          "version": 1,
+          "view": {
+            "latitude": 37.2,
+            "longitude": -119.5,
+            "zoom": 5.4,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "basemap": "dark-matter",
+          "scenario": {
+            "project": "CATS-TEST",
+            "scenario": "weather-2019-opflow"
+          },
+          "compare": {
+            "active": true,
+            "config": {
+              "version": 1,
+              "layoutMode": "delta",
+              "alignment": "sun_sat_window",
+              "aggMode": "timestamp",
+              "stepIndex": 14,
+              "deltaFlavor": "alpha_emphasis",
+              "alphaFloor": 28,
+              "genMetric": "curtailment",
+              "txMetric": "loading_pct",
+              "showGenerators": true,
+              "showTransmission": true,
+              "baselineSlotId": "slot-peak-week",
+              "targetSlotId": "slot-min-net-week",
+              "paneModes": {},
+              "dividerPct": 50,
+              "swipeRightMode": "raw_b",
+              "scorecardOpen": false,
+              "selectedEntity": null,
+              "slots": [
+                {
+                  "slot_id": "slot-peak-week",
+                  "project": "CATS-TEST",
+                  "scenario": "weather-2019-opflow",
+                  "label": "2019 OpFlow (Peak Load Week)",
+                  "window_preset": "peak_load_week",
+                  "start_ts": null,
+                  "end_ts": null
+                },
+                {
+                  "slot_id": "slot-min-net-week",
+                  "project": "CATS-TEST",
+                  "scenario": "weather-2019-opflow",
+                  "label": "2019 OpFlow (Min Net Load Week)",
+                  "window_preset": "min_net_load_week",
+                  "start_ts": null,
+                  "end_ts": null
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "sort_order": 6,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "N-Way Synchronized Grid displays up to 6 slices simultaneously (here all 3 CATS stages: Static Base System, 2012 Prep, and 2019 OpFlow Solved) with lockstep cameras. Toggle any pane between Raw and \u0394, or click the Pop-Out (\u2197) icon to place individual scenarios on separate monitors synced over StateBus (viewport + clock).",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Compare the 3 pipeline stages registered in CATS-TEST.",
+        "How do popped-out ?compareSlot tabs synchronize viewport and time across monitors?"
+      ],
+      "perspective": {
+        "name": "6. 3-Way Synchronized Grid & Pop-Out Tabs",
+        "description": "Multi-pane linked grid across all 3 CATS stages with Raw vs. \u0394 toggles and monitor pop-outs.",
+        "config": {
+          "version": 1,
+          "view": {
+            "latitude": 37.2,
+            "longitude": -119.5,
+            "zoom": 5.4,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "basemap": "dark-matter",
+          "scenario": {
+            "project": "CATS-TEST",
+            "scenario": "weather-2019-opflow"
+          },
+          "compare": {
+            "active": true,
+            "config": {
+              "version": 1,
+              "layoutMode": "grid",
+              "alignment": "summary",
+              "aggMode": "mean",
+              "stepIndex": 0,
+              "deltaFlavor": "alpha_emphasis",
+              "alphaFloor": 28,
+              "genMetric": "generation",
+              "txMetric": "loading_pct",
+              "showGenerators": true,
+              "showTransmission": true,
+              "baselineSlotId": "slot-prep",
+              "targetSlotId": "slot-solved",
+              "paneModes": {
+                "slot-solved": "delta",
+                "slot-system": "raw_b"
+              },
+              "dividerPct": 50,
+              "swipeRightMode": "raw_b",
+              "scorecardOpen": false,
+              "selectedEntity": null,
+              "slots": [
+                {
+                  "slot_id": "slot-prep",
+                  "project": "CATS-TEST",
+                  "scenario": "weather-2012-prep",
+                  "label": "Weather 2012 (Prep)",
+                  "window_preset": "full",
+                  "start_ts": null,
+                  "end_ts": null
+                },
+                {
+                  "slot_id": "slot-solved",
+                  "project": "CATS-TEST",
+                  "scenario": "weather-2019-opflow",
+                  "label": "Weather 2019 (OpFlow Solved)",
+                  "window_preset": "full",
+                  "start_ts": null,
+                  "end_ts": null
+                },
+                {
+                  "slot_id": "slot-system",
+                  "project": "CATS-TEST",
+                  "scenario": "cats-base-system",
+                  "label": "CATS Base System (Static)",
+                  "window_preset": "full",
+                  "start_ts": null,
+                  "end_ts": null
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "sort_order": 7,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "The N-Way Bulk PCM KPI Scorecard computes Peak Demand, Total Demand, VRE Share, Storage/Flex Charging (via negative generation without sign mutation), Curtailment, and Transmission Loading directly in DuckDB, with \u0394 vs. Baseline chips and one-click CSV export.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Compute the comparison scorecard for weather-2012-prep vs. weather-2019-opflow and summarize the key KPIs.",
+        "What is the VRE share and curtailment rate in weather-2019-opflow?"
+      ],
+      "perspective": {
+        "name": "7. N-Way Bulk PCM KPI Scorecard & CSV",
+        "description": "DuckDB KPI scorecard with lossless load-sign and storage charging math + CSV export.",
+        "config": {
+          "version": 1,
+          "view": {
+            "latitude": 37.2,
+            "longitude": -119.5,
+            "zoom": 5.4,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "basemap": "dark-matter",
+          "scenario": {
+            "project": "CATS-TEST",
+            "scenario": "weather-2019-opflow"
+          },
+          "compare": {
+            "active": true,
+            "config": {
+              "version": 1,
+              "layoutMode": "delta",
+              "alignment": "summary",
+              "aggMode": "mean",
+              "stepIndex": 0,
+              "deltaFlavor": "alpha_emphasis",
+              "alphaFloor": 28,
+              "genMetric": "generation",
+              "txMetric": "loading_pct",
+              "showGenerators": true,
+              "showTransmission": true,
+              "baselineSlotId": "slot-prep",
+              "targetSlotId": "slot-solved",
+              "paneModes": {},
+              "dividerPct": 50,
+              "swipeRightMode": "raw_b",
+              "scorecardOpen": true,
+              "selectedEntity": null,
+              "slots": [
+                {
+                  "slot_id": "slot-prep",
+                  "project": "CATS-TEST",
+                  "scenario": "weather-2012-prep",
+                  "label": "Weather 2012 (Prep)",
+                  "window_preset": "full",
+                  "start_ts": null,
+                  "end_ts": null
+                },
+                {
+                  "slot_id": "slot-solved",
+                  "project": "CATS-TEST",
+                  "scenario": "weather-2019-opflow",
+                  "label": "Weather 2019 (OpFlow Solved)",
+                  "window_preset": "full",
+                  "start_ts": null,
+                  "end_ts": null
+                },
+                {
+                  "slot_id": "slot-system",
+                  "project": "CATS-TEST",
+                  "scenario": "cats-base-system",
+                  "label": "CATS Base System (Static)",
+                  "window_preset": "full",
+                  "start_ts": null,
+                  "end_ts": null
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "sort_order": 8,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Clicking any generator or transmission line opens the multi-scenario Plotly chart (shown here for solar plant cats-solar-57378-AVSR). Baseline renders solid, target slots render dashed, and the toggleable B \u2212 A residual subplot immediately exposes midday solar curtailment. When P10/P50/P90 or Historical/Forecast metadata exist, uncertainty fans and forecast seams render automatically.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Inspect the multi-scenario generation timeseries and B \u2212 A residual for cats-solar-57378-AVSR.",
+        "Which hours show the steepest curtailment for cats-solar-57378-AVSR?"
+      ],
+      "perspective": {
+        "name": "8. Asset Drilldown Chart (Plotly + B \u2212 A Residual)",
+        "description": "Click any generator or line to inspect N-slot aligned traces and B \u2212 A residuals.",
+        "config": {
+          "version": 1,
+          "view": {
+            "latitude": 37.2,
+            "longitude": -119.5,
+            "zoom": 5.4,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "basemap": "dark-matter",
+          "scenario": {
+            "project": "CATS-TEST",
+            "scenario": "weather-2019-opflow"
+          },
+          "compare": {
+            "active": true,
+            "config": {
+              "version": 1,
+              "layoutMode": "delta",
+              "alignment": "sun_sat_window",
+              "aggMode": "mean",
+              "stepIndex": 0,
+              "deltaFlavor": "alpha_emphasis",
+              "alphaFloor": 28,
+              "genMetric": "generation",
+              "txMetric": "loading_pct",
+              "showGenerators": true,
+              "showTransmission": true,
+              "baselineSlotId": "slot-prep",
+              "targetSlotId": "slot-solved",
+              "paneModes": {},
+              "dividerPct": 50,
+              "swipeRightMode": "raw_b",
+              "scorecardOpen": false,
+              "selectedEntity": {
+                "entity_id": "cats-solar-57378-AVSR",
+                "layerKind": "generators",
+                "properties": {
+                  "entity_id": "cats-solar-57378-AVSR",
+                  "name": "cats-solar-57378-AVSR",
+                  "display_group": "PV",
+                  "lifecycle": "common",
+                  "val_a": 110.53,
+                  "val_b": 101.58,
+                  "delta": -8.94,
+                  "unit": "MW"
+                }
+              },
+              "slots": [
+                {
+                  "slot_id": "slot-prep",
+                  "project": "CATS-TEST",
+                  "scenario": "weather-2012-prep",
+                  "label": "Weather 2012 (Prep)",
+                  "window_preset": "full",
+                  "start_ts": null,
+                  "end_ts": null
+                },
+                {
+                  "slot_id": "slot-solved",
+                  "project": "CATS-TEST",
+                  "scenario": "weather-2019-opflow",
+                  "label": "Weather 2019 (OpFlow Solved)",
+                  "window_preset": "full",
+                  "start_ts": null,
+                  "end_ts": null
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  ],
+  "requirements": {
+    "extensions": [],
+    "scenarios": [
+      {
+        "project": "CATS-TEST",
+        "scenario": "weather-2019-opflow"
+      }
+    ],
+    "layers": []
+  }
+}

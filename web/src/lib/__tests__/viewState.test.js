@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { captureViewState, withoutTransientStyle } from '../viewState.js';
+import { describe, expect, it, vi } from 'vitest';
+import { applyViewState, captureViewState, withoutTransientStyle } from '../viewState.js';
 
 describe('withoutTransientStyle', () => {
   it('removes the legend hover and keeps everything else', () => {
@@ -32,5 +32,31 @@ describe('captureViewState', () => {
       genericLayerVisibility: { 2: true },
     });
     expect(blob.layers.localStyle[2]).toEqual({ radiusScale: 0.02 });
+  });
+
+  it('captures and restores cross-scenario compare config for Story chapters', () => {
+    const blob = captureViewState({
+      compare: {
+        active: true,
+        config: {
+          layoutMode: 'swipe',
+          deltaFlavor: 'alpha_emphasis',
+          slots: [
+            { slot_id: 's1', project: 'CATS-TEST', scenario: 'weather-2012-prep', label: '2012', window_preset: 'full' },
+            { slot_id: 's2', project: 'CATS-TEST', scenario: 'weather-2019-opflow', label: '2019', window_preset: 'peak_load_week' },
+          ],
+        },
+      },
+    });
+    expect(blob.compare?.active).toBe(true);
+    expect(blob.compare?.config?.layoutMode).toBe('swipe');
+    expect(blob.compare?.config?.slots).toHaveLength(2);
+
+    const applyCompareState = vi.fn();
+    applyViewState(blob, { applyCompareState });
+    expect(applyCompareState).toHaveBeenCalledWith({
+      active: true,
+      config: blob.compare.config,
+    });
   });
 });

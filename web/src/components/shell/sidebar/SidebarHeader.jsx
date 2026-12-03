@@ -4,6 +4,7 @@ import Divider from "@mui/material/Divider";
 import Typography from "@mui/material/Typography";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import QrCode2Icon from "@mui/icons-material/QrCode2";
+import CompareArrowsIcon from "@mui/icons-material/CompareArrows";
 import StoryPicker from "../../controllers/StoryPicker.jsx";
 import StoryEditor from "../../story/StoryEditor.jsx";
 import BackendSwitcher from "./BackendSwitcher.jsx";
@@ -23,6 +24,8 @@ export default function SidebarHeader({
   onApplyChapter,
   onCapture,
   onGiveControlOpen,
+  compareOpen = false,
+  onOpenCompare,
 }) {
   return (
     <Box sx={{ px: 1.5, py: 1 }}>
@@ -34,6 +37,31 @@ export default function SidebarHeader({
         onCapture={onCapture}
       />
       <Divider sx={{ my: 1 }} />
+      {onOpenCompare && (
+        <Box
+          onClick={onOpenCompare}
+          sx={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 0.75,
+            mb: 0.75,
+            px: 1,
+            py: 0.6,
+            borderRadius: 0.75,
+            cursor: 'pointer',
+            border: '1px solid',
+            borderColor: compareOpen ? 'primary.main' : 'divider',
+            bgcolor: compareOpen ? 'rgba(56, 189, 248, 0.14)' : 'action.hover',
+            color: compareOpen ? 'primary.main' : 'text.primary',
+            '&:hover': { bgcolor: 'action.selected', color: 'primary.main' },
+          }}
+        >
+          <CompareArrowsIcon sx={{ fontSize: 16 }} />
+          <Typography variant="caption" sx={{ fontWeight: 600 }}>
+            Compare Scenarios
+          </Typography>
+        </Box>
+      )}
       {/* Duplicate the main map into a second native window. Both
           windows publish + receive on every channel, so dragging
           the viewport, toggling layers, scrubbing time, etc. stays
