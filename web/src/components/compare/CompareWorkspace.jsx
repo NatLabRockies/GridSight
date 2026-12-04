@@ -27,6 +27,7 @@ import {
   DELTA_FLAVORS,
   encodeCompareSlotParam,
   normalizeTileConfig,
+  perspectiveToTilePatch,
   serializeCompareConfig,
 } from "../../lib/compareStyling.js";
 import {
@@ -657,24 +658,13 @@ export default function CompareWorkspace({
           ]);
         }
       }
-      const pCam = vs.view || vs.camera || null;
       const newTileId = `tile-${Date.now().toString(36)}`;
       const newTile = normalizeTileConfig({
         tile_id: newTileId,
-        title: persp?.name || scen || `Tile ${effectiveTiles.length + 1}`,
-        slot_id: targetSlotIdForTile,
-        renderMode: "raw",
-        cameraLink: pCam && Number.isFinite(pCam.longitude) ? "independent" : "linked",
-        camera: pCam && Number.isFinite(pCam.longitude) ? pCam : null,
-        baseLayer: vs.basemap || null,
-        hiddenBasemapFeatures: Array.isArray(vs.hiddenBasemapFeatures)
-          ? vs.hiddenBasemapFeatures
-          : null,
-        layerStyles:
-          vs.layers?.localStyle && Object.keys(vs.layers.localStyle).length > 0
-            ? vs.layers.localStyle
-            : null,
-        sourcePerspectiveId: persp?.id ?? null,
+        ...perspectiveToTilePatch(persp, {
+          slotId: targetSlotIdForTile,
+          fallbackTitle: `Tile ${effectiveTiles.length + 1}`,
+        }),
       });
       ensureExplicitTiles((prev) => [...prev, newTile]);
     },
@@ -2121,24 +2111,9 @@ export default function CompareWorkspace({
                 ]);
               }
             }
-            const pCam = vs.view || vs.camera || null;
-            const patch = {
-              title: persp?.name || "",
-              renderMode: "raw",
-              baseLayer: vs.basemap || null,
-              hiddenBasemapFeatures: Array.isArray(vs.hiddenBasemapFeatures)
-                ? vs.hiddenBasemapFeatures
-                : null,
-              layerStyles:
-                vs.layers?.localStyle && Object.keys(vs.layers.localStyle).length > 0
-                  ? vs.layers.localStyle
-                  : null,
-              sourcePerspectiveId: persp?.id ?? null,
-              ...(targetSlotIdForTile ? { slot_id: targetSlotIdForTile } : {}),
-              ...(pCam && Number.isFinite(pCam.longitude)
-                ? { cameraLink: "independent", camera: pCam }
-                : {}),
-            };
+            const patch = perspectiveToTilePatch(persp, {
+              slotId: targetSlotIdForTile,
+            });
             handleUpdateTile(tileId, patch);
           }}
         />

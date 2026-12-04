@@ -26,6 +26,7 @@ import { BASEMAPS, FEATURE_CATEGORIES } from "../../lib/basemaps.js";
 import {
   DELTA_FLAVORS,
   GEN_DELTA_METRICS,
+  tileToPerspectiveViewState,
   TX_DELTA_METRICS,
 } from "../../lib/compareStyling.js";
 
@@ -97,23 +98,7 @@ export default function CompareTileConfigPopover({
     setSavingPersp(true);
     try {
       const name = (tile.title || `${tileSlot.label || tileSlot.scenario} Tile`).trim();
-      const viewState = {
-        version: 1,
-        scenario: { project: tileSlot.project, scenario: tileSlot.scenario },
-        basemap: tile.baseLayer || null,
-        hiddenBasemapFeatures: tile.hiddenBasemapFeatures || [],
-        view: {
-          longitude: Number(cam.longitude),
-          latitude: Number(cam.latitude),
-          zoom: Number(cam.zoom),
-          bearing: Number(cam.bearing || 0),
-          pitch: Number(cam.pitch || 0),
-        },
-        layers: {
-          localStyle: tile.layerStyles || {},
-          visibility: {},
-        },
-      };
+      const viewState = tileToPerspectiveViewState(tile, tileSlot, cam);
       const created = await apiFetch("/api/perspectives", {
         method: "POST",
         name: "saveTileAsPerspective",

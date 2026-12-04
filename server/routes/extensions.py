@@ -45,16 +45,7 @@ router = APIRouter()
 
 
 def _get_or_create_default_user(session) -> int:
-    user = session.query(User).filter(User.username == "admin").first()
-    if not user:
-        try:
-            user = User(username="admin", display_name="Admin", role="admin")
-            session.add(user)
-            session.flush()
-        except Exception:
-            session.rollback()
-            user = session.query(User).filter(User.username == "admin").first()
-    return user.id
+    return db.get_or_create_default_user(session)
 
 
 def _resolve_icon(registry: ExtensionRegistry, m) -> str | None:

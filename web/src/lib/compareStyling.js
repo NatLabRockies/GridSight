@@ -222,108 +222,11 @@ export function deltaLineWidth(props, { flavor = "alpha_emphasis" } = {}) {
   return clamp(1.0 + norm * 5.5, 1.0, 6.5);
 }
 
-/**
- * CSS grid columns/rows for N-way synchronized multi-pane view (1..6 panes).
- */
-export function gridDimensionsForCount(count) {
-  const n = Math.max(1, Math.min(6, Number(count) || 1));
-  if (n === 1) return { cols: 1, rows: 1 };
-  if (n === 2) return { cols: 2, rows: 1 };
-  if (n <= 4) return { cols: 2, rows: 2 };
-  return { cols: 3, rows: 2 };
-}
-
 export const GRID_LAYOUT_PRESETS = [
   { id: "even", label: "Even Grid" },
   { id: "hero_left", label: "Hero Left" },
   { id: "hero_top", label: "Hero Top" },
 ];
-
-/**
- * Generate a 12-col × 12-row react-grid-layout array for `slotIds` under a
- * named preset:
- *   - "even"      : balanced equal-sized tiles filling 12×12
- *   - "hero_left" : first pane takes 8×12 on the left; remaining stack in 4×12 on the right
- *   - "hero_top"  : first pane takes 12×7 on top; remaining tile across 12×5 below
- */
-export function buildGridPresetLayout(slotIds, preset = "even") {
-  const ids = (slotIds || []).filter(Boolean);
-  const n = ids.length;
-  if (n === 0) return [];
-  if (n === 1) {
-    return [{ i: ids[0], x: 0, y: 0, w: 12, h: 12, minW: 3, minH: 3 }];
-  }
-
-  if (preset === "hero_left") {
-    const rest = ids.slice(1);
-    const out = [{ i: ids[0], x: 0, y: 0, w: 8, h: 12, minW: 3, minH: 3 }];
-    const baseH = Math.floor(12 / rest.length);
-    let y = 0;
-    rest.forEach((id, idx) => {
-      const h = idx === rest.length - 1 ? Math.max(3, 12 - y) : Math.max(3, baseH);
-      out.push({ i: id, x: 8, y, w: 4, h, minW: 3, minH: 3 });
-      y += h;
-    });
-    return out;
-  }
-
-  if (preset === "hero_top") {
-    const rest = ids.slice(1);
-    const out = [{ i: ids[0], x: 0, y: 0, w: 12, h: 7, minW: 3, minH: 3 }];
-    const baseW = Math.floor(12 / rest.length);
-    let x = 0;
-    rest.forEach((id, idx) => {
-      const w = idx === rest.length - 1 ? Math.max(3, 12 - x) : Math.max(3, baseW);
-      out.push({ i: id, x, y: 7, w, h: 5, minW: 3, minH: 3 });
-      x += w;
-    });
-    return out;
-  }
-
-  // Default: "even"
-  const { cols, rows } = gridDimensionsForCount(n);
-  const tileW = Math.floor(12 / cols);
-  const tileH = Math.floor(12 / rows);
-  return ids.map((id, idx) => {
-    const col = idx % cols;
-    const row = Math.floor(idx / cols);
-    const isLastInRow = col === cols - 1 || idx === n - 1;
-    const w = isLastInRow && col === cols - 1 ? 12 - col * tileW : tileW;
-    const h = row === rows - 1 ? 12 - row * tileH : tileH;
-    return {
-      i: id,
-      x: col * tileW,
-      y: row * tileH,
-      w,
-      h,
-      minW: 3,
-      minH: 3,
-    };
-  });
-}
-
-/**
- * Reconcile a saved custom layout against the current visible `slotIds`.
- * If the set of visible slot IDs changed (e.g. a pane was added, removed, or
- * popped out), regenerates a clean preset layout so no stale gaps remain.
- */
-export function reconcileGridLayout(currentLayout, slotIds, preset = "even") {
-  const ids = (slotIds || []).filter(Boolean);
-  if (!Array.isArray(currentLayout) || currentLayout.length !== ids.length) {
-    return buildGridPresetLayout(ids, preset);
-  }
-  const idSet = new Set(ids);
-  const valid = currentLayout.every(
-    (item) =>
-      item &&
-      idSet.has(item.i) &&
-      Number.isFinite(item.x) &&
-      Number.isFinite(item.y) &&
-      Number.isFinite(item.w) &&
-      Number.isFinite(item.h),
-  );
-  return valid ? currentLayout : buildGridPresetLayout(ids, preset);
-}
 
 const TX_LOADING_STOPS = [
   [0.0, [70, 130, 180]],   // idle steel-blue
@@ -553,6 +456,75 @@ export function normalizeTileConfig(raw, fallbackSlotId = null, idx = 0) {
     txWidthMult,
     layerStyles,
     sourcePerspectiveId: raw?.sourcePerspectiveId ?? null,
+  };
+}
+
+/**
+ * Canonical projection: Perspective (`{ id, name, view_state }`) -> Compare tile patch.
+ * Single source of truth used by "+ Tile -> Pick Perspective", "Load Perspective",
+ * and Story/MCP hydration so Perspective and Tile schemas never drift.
+ */
+export function perspectiveToTilePatch(perspective, { slotId = null, fallbackTitle = "" } = {}) {
+  const vs = perspective?.view_state || {};
+  const pCam = vs.view || vs.camera || null;
+  const hasCam = Boolean(
+    pCam && Number.isFinite(Number(pCam.longitude)) && Number.isFinite(Number(pCam.latitude)),
+  );
+  const localStyle = vs.layers?.localStyle;
+  return {
+    title: perspective?.name || vs.scenario?.scenario || fallbackTitle || "",
+    ...(slotId ? { slot_id: slotId } : {}),
+    renderMode: "raw",
+    baseLayer: vs.basemap || null,
+    hiddenBasemapFeatures: Array.isArray(vs.hiddenBasemapFeatures)
+      ? [...vs.hiddenBasemapFeatures]
+      : null,
+    layerStyles:
+      localStyle && typeof localStyle === "object" && Object.keys(localStyle).length > 0
+        ? JSON.parse(JSON.stringify(localStyle))
+        : null,
+    sourcePerspectiveId: perspective?.id ?? null,
+    ...(hasCam
+      ? {
+          cameraLink: "independent",
+          camera: {
+            longitude: Number(pCam.longitude),
+            latitude: Number(pCam.latitude),
+            zoom: Number.isFinite(Number(pCam.zoom)) ? Number(pCam.zoom) : 6,
+            bearing: Number(pCam.bearing || 0),
+            pitch: Number(pCam.pitch || 0),
+          },
+        }
+      : {}),
+  };
+}
+
+/**
+ * Canonical projection: Compare tile + ScenarioSlice -> Perspective `view_state` (v1).
+ */
+export function tileToPerspectiveViewState(tile, slot, fallbackCamera = null) {
+  const cam = tile?.camera || fallbackCamera || { longitude: -119.5, latitude: 37.2, zoom: 5.4 };
+  return {
+    version: 1,
+    scenario: {
+      project: slot?.project || "",
+      scenario: slot?.scenario || "",
+    },
+    basemap: tile?.baseLayer || null,
+    hiddenBasemapFeatures: Array.isArray(tile?.hiddenBasemapFeatures)
+      ? [...tile.hiddenBasemapFeatures].sort()
+      : [],
+    view: {
+      longitude: Number(cam.longitude),
+      latitude: Number(cam.latitude),
+      zoom: Number(cam.zoom),
+      bearing: Number(cam.bearing || 0),
+      pitch: Number(cam.pitch || 0),
+    },
+    layers: {
+      localStyle: tile?.layerStyles ? JSON.parse(JSON.stringify(tile.layerStyles)) : {},
+      visibility: {},
+    },
   };
 }
 

@@ -42,14 +42,7 @@ import { getViewportFitBounds } from '../../lib/viewportSyncMode.js';
 import { useDisplayScale } from '../../lib/DisplayScaleContext.jsx';
 import { fetchGeometryData, fetchDatasetData } from '../../lib/loaders.js';
 import { createGenericLayer, buildDataIndex } from '../../lib/layer_generators.js';
-import { useApplyDeckLayers } from '../../lib/useApplyDeckLayers.js';
-
-function DeckGLOverlay(props) {
-  const overlay = useControl(() => new DeckOverlay(props));
-  overlay.setProps(props);
-  useApplyDeckLayers(overlay, props.layers);
-  return null;
-}
+import DeckGLOverlay from '../map/DeckGLOverlay.jsx';
 
 const DEFAULT_BASEMAP = BASEMAP.DARK_MATTER;
 const DEFAULT_VIEW = { longitude: -98, latitude: 39, zoom: 3, bearing: 0, pitch: 0 };

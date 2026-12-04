@@ -1057,7 +1057,7 @@ def _exec_set_extension_state(args: dict, registry: ExtensionRegistry, db: Any |
     session = db.get_session()
     try:
         # Same helper the HTTP route uses, so tool and UI agree on whose prefs.
-        from routes.extensions import _get_or_create_default_user
+        from db import get_or_create_default_user as _get_or_create_default_user
 
         user_id = _get_or_create_default_user(session)
         pref = session.query(UserExtensionPref).filter(
@@ -2372,7 +2372,7 @@ def _exec_set_style_preference(args: dict, db: Any | None) -> str:
     import json as _json
     from datetime import datetime, timezone
 
-    from routes.extensions import _get_or_create_default_user
+    from db import get_or_create_default_user as _get_or_create_default_user
     from models.orm import UserPreference
 
     update = {}

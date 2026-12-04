@@ -745,6 +745,22 @@ def get_session():
     return SessionLocal()
 
 
+def get_or_create_default_user(session) -> int:
+    """Return the default local ``admin`` user id, creating the row if absent."""
+    from models.orm import User
+
+    user = session.query(User).filter(User.username == "admin").first()
+    if not user:
+        try:
+            user = User(username="admin", display_name="Admin", role="admin")
+            session.add(user)
+            session.flush()
+        except Exception:
+            session.rollback()
+            user = session.query(User).filter(User.username == "admin").first()
+    return user.id
+
+
 async def get_db_session():
     """FastAPI dependency: yields a session and closes it on exit.
 

@@ -5,9 +5,6 @@ import {
   deltaGeneratorRadius,
   deltaLineWidth,
   divergingRgba,
-  gridDimensionsForCount,
-  buildGridPresetLayout,
-  reconcileGridLayout,
   rawFeatureColor,
   rawGeneratorRadius,
   rawLineWidth,
@@ -15,6 +12,8 @@ import {
   encodeCompareSlotParam,
   decodeCompareSlotParam,
   normalizeTileConfig,
+  perspectiveToTilePatch,
+  tileToPerspectiveViewState,
   buildInsetExtentGeoJson,
   serializeCompareConfig,
 } from "../compareStyling.js";
@@ -52,10 +51,7 @@ describe("compareStyling 4-flavor delta engine", () => {
     expect(pos[0]).toBeGreaterThan(pos[2]); // red > blue
   });
 
-  it("computes clean grid layouts and radius/width scaling", () => {
-    expect(gridDimensionsForCount(2)).toEqual({ cols: 2, rows: 1 });
-    expect(gridDimensionsForCount(4)).toEqual({ cols: 2, rows: 2 });
-    expect(gridDimensionsForCount(5)).toEqual({ cols: 3, rows: 2 });
+  it("computes radius and line width delta scaling", () => {
     expect(deltaGeneratorRadius({ capacity_mw: 100, norm_delta: 1 })).toBeGreaterThan(
       deltaGeneratorRadius({ capacity_mw: 100, norm_delta: 0 }),
     );
@@ -105,27 +101,32 @@ describe("compareStyling 4-flavor delta engine", () => {
     expect(bounds).toEqual([[-122.4, 34.0], [-118.2, 37.8]]);
   });
 
-  it("builds Even, Hero Left, and Hero Top 12x12 grid layouts and reconciles changes", () => {
-    const heroLeft = buildGridPresetLayout(["s1", "s2", "s3"], "hero_left");
-    expect(heroLeft).toHaveLength(3);
-    expect(heroLeft[0]).toMatchObject({ i: "s1", x: 0, y: 0, w: 8, h: 12 });
-    expect(heroLeft[1]).toMatchObject({ i: "s2", x: 8, y: 0, w: 4, h: 6 });
-    expect(heroLeft[2]).toMatchObject({ i: "s3", x: 8, y: 6, w: 4, h: 6 });
+  it("round-trips canonical Perspective view_state <-> Compare tile config", () => {
+    const tile = normalizeTileConfig({
+      tile_id: "la",
+      title: "Los Angeles",
+      slot_id: "s1",
+      renderMode: "raw",
+      cameraLink: "independent",
+      camera: { longitude: -118.24, latitude: 34.05, zoom: 8.8 },
+      baseLayer: "dark-matter",
+      hiddenBasemapFeatures: ["streets", "highways"],
+      layerStyles: { GeneratorLayer: { radiusScale: 0.14 } },
+    });
+    const slot = { slot_id: "s1", project: "CATS-TEST", scenario: "weather-2019-opflow" };
+    const vs = tileToPerspectiveViewState(tile, slot);
+    expect(vs.scenario).toEqual({ project: "CATS-TEST", scenario: "weather-2019-opflow" });
+    expect(vs.view.zoom).toBe(8.8);
+    expect(vs.hiddenBasemapFeatures).toEqual(["highways", "streets"]);
+    expect(vs.layers.localStyle.GeneratorLayer.radiusScale).toBe(0.14);
 
-    const heroTop = buildGridPresetLayout(["s1", "s2", "s3"], "hero_top");
-    expect(heroTop[0]).toMatchObject({ i: "s1", x: 0, y: 0, w: 12, h: 7 });
-    expect(heroTop[1]).toMatchObject({ i: "s2", x: 0, y: 7, w: 6, h: 5 });
-    expect(heroTop[2]).toMatchObject({ i: "s3", x: 6, y: 7, w: 6, h: 5 });
-
-    // Preserves custom layout when visible slots match
-    const custom = [
-      { i: "s1", x: 0, y: 0, w: 9, h: 12 },
-      { i: "s2", x: 9, y: 0, w: 3, h: 12 },
-    ];
-    expect(reconcileGridLayout(custom, ["s1", "s2"], "even")).toEqual(custom);
-    // Reflows cleanly when a slot is popped out or added
-    const reflowed = reconcileGridLayout(custom, ["s1"], "even");
-    expect(reflowed).toEqual([{ i: "s1", x: 0, y: 0, w: 12, h: 12, minW: 3, minH: 3 }]);
+    const patch = perspectiveToTilePatch({ id: 14, name: "Los Angeles", view_state: vs }, { slotId: "s1" });
+    expect(patch.title).toBe("Los Angeles");
+    expect(patch.sourcePerspectiveId).toBe(14);
+    expect(patch.cameraLink).toBe("independent");
+    expect(patch.camera.longitude).toBe(-118.24);
+    expect(patch.hiddenBasemapFeatures).toEqual(["highways", "streets"]);
+    expect(patch.layerStyles.GeneratorLayer.radiusScale).toBe(0.14);
   });
 
   it("normalizes per-tile configs and builds inset extent GeoJSON polygons", () => {

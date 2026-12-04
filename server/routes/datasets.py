@@ -175,13 +175,7 @@ def _run_dataset_profiler(dataset_id: int):
         session.close()
 
 
-async def _stream_and_hash(file: UploadFile, chunk_size: int = 1024 * 1024) -> tuple[str, bytes]:
-    hasher = hashlib.sha256()
-    chunks = []
-    while chunk := await file.read(chunk_size):
-        hasher.update(chunk)
-        chunks.append(chunk)
-    return hasher.hexdigest(), b"".join(chunks)
+from lib.storage import stream_and_hash as _stream_and_hash
 
 
 def _empty_series_response() -> Response:

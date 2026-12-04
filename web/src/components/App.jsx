@@ -5,16 +5,10 @@ import {
   loadHiddenCategories, saveHiddenCategories,
 } from '../lib/basemaps.js';
 import { sortForDrawing } from '../lib/drawOrder.js';
-import { useApplyDeckLayers } from '../lib/useApplyDeckLayers.js';
 import "./app.css";
-import MapView, { useControl, AttributionControl } from "react-map-gl/maplibre";
+import MapView, { AttributionControl } from "react-map-gl/maplibre";
 import { reportError } from '../lib/errorReporter.js';
-import { MapboxOverlay as DeckOverlay } from "@deck.gl/mapbox";
-// _StatsWidget is the FPS / GPU-stats HUD. Underscore prefix is the
-// deck.gl convention for "experimental but stable" — they ship the
-// CSS and API together; we just gate it behind a Settings toggle.
-import { _StatsWidget as StatsWidget } from "@deck.gl/widgets";
-import "@deck.gl/widgets/stylesheet.css";
+import DeckGLOverlay from "./map/DeckGLOverlay.jsx";
 import {
   styled,
   useTheme,
@@ -168,32 +162,6 @@ function handleDeckError(error, layer) {
   reportError('deck', `deck.gl error${layer ? ` in layer ${layer.id}` : ''}: ${error?.message || error}`,
     { stack: String(error?.stack || '').slice(0, 1500) });
   return true;
-}
-
-function DeckGLOverlay({ showStats, ...props }) {
-  // The StatsWidget instance is created once and reused — instantiating
-  // it inside setProps on every render leaks WebGL contexts. We swap
-  // `widgets: []` ↔ `widgets: [statsWidget]` to toggle visibility,
-  // which lets deck.gl re-attach/detach the HUD without rebuilding it.
-  // Re-create on each enable so the widget always opens expanded —
-  // StatsWidget exposes no imperative expand() API, so we let the next
-  // toggle build a fresh instance with initialExpanded: true. The ref
-  // is cleared on disable to release the prior instance.
-  const statsRef = useRef(null);
-  if (showStats && !statsRef.current) {
-    statsRef.current = new StatsWidget({
-      initialExpanded: true,
-      placement: 'top-right',
-    });
-  } else if (!showStats && statsRef.current) {
-    statsRef.current = null;
-  }
-  const widgets = showStats && statsRef.current ? [statsRef.current] : [];
-  const overlay = useControl(() => new DeckOverlay({ ...props, widgets }));
-  overlay.setProps({ ...props, widgets });
-  useApplyDeckLayers(overlay, props.layers);
-  if (typeof window !== 'undefined') window.__gsOverlay = overlay;
-  return null;
 }
 
 // ---------------------------------------------------------------------------
@@ -2143,6 +2111,7 @@ export function App() {
             layers={layers}
             interleaved
             showStats={stats.show}
+            exposeDebugGlobal
             useDevicePixelRatio={forceDpr1.enabled ? 1 : undefined}
             onError={handleDeckError}
           />

@@ -102,13 +102,7 @@ def _csv_to_geojson(data: bytes, filename: str | None, lat_col: str | None, lon_
     return geojson_bytes, join_key
 
 
-async def _stream_and_hash(file: UploadFile, chunk_size: int = 1024 * 1024) -> tuple[str, bytes]:
-    hasher = hashlib.sha256()
-    chunks = []
-    while chunk := await file.read(chunk_size):
-        hasher.update(chunk)
-        chunks.append(chunk)
-    return hasher.hexdigest(), b"".join(chunks)
+from lib.storage import stream_and_hash as _stream_and_hash
 
 
 def _run_geometry_profiler(geometry_id: int):

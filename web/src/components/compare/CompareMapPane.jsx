@@ -1,8 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Box, CircularProgress, Paper, Typography } from "@mui/material";
 import { useTheme } from "@mui/material/styles";
-import MapView, { useControl } from "react-map-gl/maplibre";
-import { MapboxOverlay as DeckOverlay } from "@deck.gl/mapbox";
+import MapView from "react-map-gl/maplibre";
 import { GeoJsonLayer, PathLayer, ScatterplotLayer } from "@deck.gl/layers";
 import {
   deltaFeatureColor,
@@ -14,7 +13,7 @@ import {
   rawLineWidth,
 } from "../../lib/compareStyling.js";
 import { applyFeatureVisibility } from "../../lib/basemaps.js";
-import { useApplyDeckLayers } from "../../lib/useApplyDeckLayers.js";
+import DeckGLOverlay from "../map/DeckGLOverlay.jsx";
 
 const EMPTY_ARR = [];
 const NO_DEPTH = { depthTest: false };
@@ -145,13 +144,6 @@ function snapshotLiveProps(baseProps, valuesMap, unit) {
     norm_delta: tup ? tup[4] : 0,
     unit: unit || baseProps.unit || "",
   };
-}
-
-function CompareDeckOverlay(props) {
-  const overlay = useControl(() => new DeckOverlay({ interleaved: false, ...props }));
-  overlay.setProps(props);
-  useApplyDeckLayers(overlay, props.layers);
-  return null;
 }
 
 export default function CompareMapPane({
@@ -658,7 +650,7 @@ export default function CompareMapPane({
             onCameraEnd?.(evt.viewState, paneId);
           }}
         >
-          <CompareDeckOverlay layers={resizing ? [] : layers} />
+          <DeckGLOverlay interleaved={false} layers={resizing ? [] : layers} />
         </MapView>
       </Box>
 
