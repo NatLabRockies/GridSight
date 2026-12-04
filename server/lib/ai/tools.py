@@ -240,21 +240,22 @@ def _exec_query(
     lineage_manager: LineageManager | None = None,
     chat_context: ChatContext | None = None,
 ) -> str:
-    sql_lower = sql.strip().lower()
-    if not sql_lower.startswith("select") and not sql_lower.startswith("with"):
-        return json.dumps({"error": "Only SELECT/WITH queries are allowed"})
-    rows = engine.query_json(sql)
+    from lib.tools.sql_tools import execute_safe_sql
 
+    res = execute_safe_sql(engine.conn, engine._lock, sql, max_rows=200)
+    if res.get("error"):
+        return json.dumps(res, default=str)
+
+    rows = res.get("rows") or []
     # Record lineage for AI-generated queries
     if lineage_manager and chat_context:
         _record_query_lineage(
             sql, len(rows), lineage_manager, chat_context,
         )
 
-    # Cap output size to avoid overwhelming the LLM context
-    result = json.dumps(rows[:200], default=str)
-    if len(rows) > 200:
-        result += f"\n... ({len(rows)} total rows, showing first 200)"
+    result = json.dumps(rows, default=str)
+    if res.get("truncated"):
+        result += "\n... (showing first 200 rows)"
     return result
 
 

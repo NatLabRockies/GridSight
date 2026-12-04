@@ -189,3 +189,107 @@ tasks:
       tile_patches:
         tile-1:
           hiddenBasemapFeatures: ["labels", "roads_minor"]
+
+  - id: sql_peak_load_hour
+    category: sql
+    prompt: >-
+      Use run_sql_query to find the maximum load (value_mw) in
+      bulk_eval_proj__high_re.load.
+    optimal_calls: 1
+    golden_calls:
+      - tool: run_sql_query
+        arguments:
+          sql: "SELECT MAX(value_mw) AS peak_mw FROM bulk_eval_proj__high_re.load"
+    assertions:
+      max_errors: 1
+      sql_numeric_match:
+        expected: 195.0
+        tolerance: 0.5
+
+  - id: sql_storage_negative_generation
+    category: sql
+    prompt: >-
+      Use run_sql_query on bulk_eval_proj__high_re.generation to count how many
+      hours batt_new is charging (value_mw < 0).
+    optimal_calls: 1
+    golden_calls:
+      - tool: run_sql_query
+        arguments:
+          sql: >-
+            SELECT COUNT(*) AS charging_hours
+            FROM bulk_eval_proj__high_re.generation
+            WHERE entity_id = 'batt_new' AND value_mw < 0
+    assertions:
+      max_errors: 1
+      sql_numeric_match:
+        expected: 168.0
+        tolerance: 0.5
+
+  - id: sql_pv_curtailment_total
+    category: sql
+    prompt: >-
+      Use run_sql_query to calculate total curtailment MWh for pv_1 in
+      eval_proj/high_re by joining bulk_eval_proj__high_re.availability and
+      bulk_eval_proj__high_re.generation on entity_id and timestamp and summing
+      (availability.value_mw - generation.value_mw).
+    optimal_calls: 1
+    golden_calls:
+      - tool: run_sql_query
+        arguments:
+          sql: >-
+            SELECT SUM(a.value_mw - g.value_mw) AS curtailment_mwh
+            FROM bulk_eval_proj__high_re.availability a
+            JOIN bulk_eval_proj__high_re.generation g
+              ON a.entity_id = g.entity_id AND a.timestamp = g.timestamp
+            WHERE a.entity_id = 'pv_1'
+    assertions:
+      max_errors: 1
+      sql_numeric_match:
+        expected: 2352.0
+        tolerance: 1.0
+
+  - id: create_story_from_chat
+    category: stories
+    prompt: >-
+      Create and activate a 2-chapter story named "California Grid Tour" with a
+      guiding_prompt about comparing base vs high_re. Chapter 1 ("Overview")
+      should use the dark-matter basemap centered on (38.5, -121.5, zoom 6) with
+      streets hidden. Chapter 2 ("Side-by-Side Comparison") should include a
+      compare config comparing eval_proj/base and eval_proj/high_re with
+      scorecard_open=true.
+    optimal_calls: 1
+    golden_calls:
+      - tool: create_story
+        arguments:
+          name: California Grid Tour
+          description: Two-chapter walkthrough comparing base and high_re.
+          guiding_prompt: Guide the presenter through base vs high_re solar and storage dynamics.
+          activate: true
+          chapters:
+            - title: Overview
+              narration: Baseline orientation across California.
+              basemap: dark-matter
+              hidden_basemap_features: ["streets"]
+              camera:
+                latitude: 38.5
+                longitude: -121.5
+                zoom: 6
+              suggested_prompts:
+                - What is peak load in high_re?
+            - title: Side-by-Side Comparison
+              narration: Compare base vs high_re with KPI scorecard open.
+              compare:
+                layout_mode: grid
+                grid_preset: split_v
+                scorecard_open: true
+                slots:
+                  - project: eval_proj
+                    scenario: base
+                  - project: eval_proj
+                    scenario: high_re
+    assertions:
+      max_errors: 0
+      story_created:
+        name: California Grid Tour
+        min_chapters: 2
+        activated: true

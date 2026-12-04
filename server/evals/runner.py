@@ -34,8 +34,29 @@ if str(SERVER_DIR) not in sys.path:
 from lib.ai.tools import execute_tool
 from lib.bulk_catalog import BulkCatalogManager
 from lib.tools import ToolContext, ToolRegistry, ToolTelemetry, UNIFIED_TOOLS
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from models.orm import Base, Story
 
 DEFAULT_TASKS_PATH = Path(__file__).resolve().parent / "tasks.yaml"
+
+
+class _EvalSQLiteDB:
+    """In-memory SQLite ORM facade for testing Story/Perspective tools in evals."""
+
+    def __init__(self) -> None:
+        self._engine = create_engine("sqlite:///:memory:")
+        Base.metadata.create_all(self._engine)
+        self._Session = sessionmaker(bind=self._engine)
+
+    def get_session(self):
+        return self._Session()
+
+    def save_to_disk(self) -> None:
+        pass
+
+    def close(self) -> None:
+        self._engine.dispose()
 
 
 class _EvalDuckDBEngine:
@@ -61,6 +82,7 @@ def _write_eval_scenario(
         pa.Table.from_pylist([
             {"entity_id": "pv_1", "name": "PV 1", "bus_id": "b1", "display_group": "PV", "capacity_mw": 100.0, "is_vre": True, "status": "active", "lon": -121.5, "lat": 38.5},
             {"entity_id": "gas_1", "name": "Gas 1", "bus_id": "b2", "display_group": "Gas-CC", "capacity_mw": 200.0, "is_vre": False, "status": "active", "lon": -120.8, "lat": 38.2},
+            {"entity_id": "batt_new", "name": "New Battery", "bus_id": "b1", "display_group": "Battery", "capacity_mw": 60.0, "is_vre": False, "status": "active", "lon": -121.2, "lat": 38.4},
         ]),
         out_dir / "generators.parquet",
     )
@@ -82,6 +104,7 @@ def _write_eval_scenario(
         avail_rows.append({"entity_id": "pv_1", "timestamp": ts, "value_mw": pv_av})
         gen_rows.append({"entity_id": "pv_1", "timestamp": ts, "value_mw": pv_gen})
         gen_rows.append({"entity_id": "gas_1", "timestamp": ts, "value_mw": max(0.0, dem - pv_gen)})
+        gen_rows.append({"entity_id": "batt_new", "timestamp": ts, "value_mw": -10.0 if wk2 else 20.0})
         flow_rows.append({"entity_id": "line_12", "timestamp": ts, "value_mw": 190.0 if wk2 else 95.0})
 
     pq.write_table(pa.Table.from_pylist(load_rows), out_dir / "load.parquet")
@@ -140,6 +163,7 @@ class EvalEnvironment:
             duckdb_lock=self.duckdb_engine.lock,
         )
 
+        self.db = _EvalSQLiteDB()
         self.telemetry = ToolTelemetry()
         self.bus_events: list[tuple[str, dict[str, Any]]] = []
         self.call_results: list[dict[str, Any]] = []
@@ -189,7 +213,7 @@ class EvalEnvironment:
                 ctx = ToolContext(
                     surface="eval",
                     duckdb_engine=self.duckdb_engine,
-                    db="SENTINEL_CORE_DB",
+                    db=self.db,
                     registry=None,
                     inject_bus=self.inject_bus,
                 )
@@ -200,7 +224,7 @@ class EvalEnvironment:
                     arguments,
                     duckdb_engine=self.duckdb_engine,
                     registry=None,
-                    db=None,
+                    db=self.db,
                 )
         except Exception as exc:
             raw = json.dumps({"error": f"{type(exc).__name__}: {exc}"})
@@ -234,6 +258,7 @@ class EvalEnvironment:
 
     def close(self) -> None:
         UNIFIED_TOOLS.unregister_extension("eval_ext")
+        self.db.close()
         self.conn.close()
 
 
@@ -475,6 +500,55 @@ def _grade_task(task: dict[str, Any], env: EvalEnvironment) -> list[str]:
             if res.get(k) != exp_v:
                 failures.append(f"Tool {tname} result[{k!r}]={res.get(k)!r} != {exp_v!r}")
 
+    if "sql_numeric_match" in spec:
+        expected_val = float(spec["sql_numeric_match"]["expected"])
+        tol = float(spec["sql_numeric_match"].get("tolerance", 1e-3))
+        matched = False
+        for rec in env.call_results:
+            if rec["tool"] not in ("run_sql_query", "query_data") or not rec["ok"]:
+                continue
+            rows = (rec["result"] or {}).get("rows") if isinstance(rec["result"], dict) else rec["result"]
+            if not isinstance(rows, list):
+                continue
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                for val in row.values():
+                    try:
+                        if abs(float(val) - expected_val) <= tol:
+                            matched = True
+                            break
+                    except (TypeError, ValueError):
+                        pass
+                if matched:
+                    break
+            if matched:
+                break
+        if not matched:
+            failures.append(f"No SQL query row contained numeric value ~{expected_val} (±{tol})")
+
+    if "story_created" in spec:
+        sc = spec["story_created"]
+        story_name = str(sc["name"])
+        session = env.db.get_session()
+        try:
+            row = session.query(Story).filter(Story.name == story_name).first()
+            if row is None:
+                failures.append(f"Story '{story_name}' was not persisted in DB")
+            else:
+                min_ch = int(sc.get("min_chapters", 1))
+                if len(row.steps) < min_ch:
+                    failures.append(f"Story '{story_name}' has {len(row.steps)} chapters < {min_ch}")
+                if sc.get("activated"):
+                    applied = any(
+                        p.get("type") == "apply-story" and p.get("storyId") == row.id
+                        for _ch, p in env.bus_events
+                    )
+                    if not applied:
+                        failures.append(f"Expected apply-story bus event for storyId={row.id}")
+        finally:
+            session.close()
+
     return failures
 
 
@@ -561,13 +635,60 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Run GridSight tool-call evaluation suite.")
     parser.add_argument("--tasks", type=Path, default=DEFAULT_TASKS_PATH)
     parser.add_argument("--json", action="store_true", help="Emit machine-readable JSON report")
-    parser.add_argument("--model", type=str, default=None, help="Run live OpenAI-compatible model (e.g. gemma4:e2b)")
+    parser.add_argument("--model", type=str, default=None, help="Run live OpenAI-compatible model (e.g. gemma4:e2b-mlx)")
+    parser.add_argument("--models", type=str, default=None, help="Comma-separated list of models for a side-by-side scoreboard")
     parser.add_argument("--base-url", type=str, default="http://localhost:11434/v1", help="OpenAI-compatible base URL")
     parser.add_argument("--api-key", type=str, default="ollama", help="API key for live endpoint")
     parser.add_argument("--max-turns", type=int, default=6, help="Max LLM turns per task")
     parser.add_argument("--no-think", action="store_true", help="Disable thinking mode (Ollama think=false)")
     parser.add_argument("--verbose", action="store_true", help="Print per-turn tool-call traces")
     args = parser.parse_args()
+
+    if args.models:
+        model_list = [m.strip() for m in args.models.split(",") if m.strip()]
+        scoreboard: list[dict[str, Any]] = []
+        all_ok = True
+        for m in model_list:
+            drv = OpenAICompatibleDriver(
+                base_url=args.base_url,
+                model=m,
+                api_key=args.api_key,
+                max_turns=args.max_turns,
+                no_think=args.no_think,
+                verbose=args.verbose,
+            )
+            t0 = time.perf_counter()
+            rep = run_eval_suite(tasks_path=args.tasks, driver=drv)
+            wall_s = round(time.perf_counter() - t0, 2)
+            if rep.tasks_passed != rep.tasks_total:
+                all_ok = False
+            scoreboard.append({
+                "model": m,
+                "passed": rep.tasks_passed,
+                "total": rep.tasks_total,
+                "pass_rate": rep.pass_rate,
+                "avg_efficiency": rep.avg_efficiency_ratio,
+                "p50_ms": rep.telemetry["p50_ms"],
+                "p95_ms": rep.telemetry["p95_ms"],
+                "wall_s": wall_s,
+                "prompt_tokens": drv.prompt_tokens,
+                "completion_tokens": drv.completion_tokens,
+                "failed_tasks": [r.task_id for r in rep.results if not r.passed],
+            })
+        if args.json:
+            print(json.dumps({"scoreboard": scoreboard}, indent=2))
+        else:
+            print("\n=== GridSight Multi-Model Tool & SQL Eval Scoreboard ===")
+            print(f"{'Model':<24} {'Pass':<9} {'Eff':<7} {'Wall':<8} {'Tokens (in/out)':<18} {'Failed Tasks'}")
+            print("-" * 92)
+            for row in scoreboard:
+                tok = f"{row['prompt_tokens']}/{row['completion_tokens']}"
+                failed = ", ".join(row["failed_tasks"]) or "none"
+                print(
+                    f"{row['model']:<24} {row['passed']}/{row['total']} ({row['pass_rate']:.0%}) "
+                    f"{row['avg_efficiency']:<6.2f}x {row['wall_s']:<7.1f}s {tok:<18} {failed}"
+                )
+        return 0 if all_ok else 1
 
     driver: AgentDriver | None = None
     if args.model:
