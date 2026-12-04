@@ -22,7 +22,7 @@ import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
 import SplitscreenIcon from "@mui/icons-material/Splitscreen";
 import ViewColumnIcon from "@mui/icons-material/ViewColumn";
 import { apiFetch } from "../../lib/apiFetch.js";
-import { BASEMAPS } from "../../lib/basemaps.js";
+import { BASEMAPS, FEATURE_CATEGORIES } from "../../lib/basemaps.js";
 import {
   DELTA_FLAVORS,
   GEN_DELTA_METRICS,
@@ -101,7 +101,8 @@ export default function CompareTileConfigPopover({
         version: 1,
         scenario: { project: tileSlot.project, scenario: tileSlot.scenario },
         basemap: tile.baseLayer || null,
-        camera: {
+        hiddenBasemapFeatures: tile.hiddenBasemapFeatures || [],
+        view: {
           longitude: Number(cam.longitude),
           latitude: Number(cam.latitude),
           zoom: Number(cam.zoom),
@@ -280,6 +281,43 @@ export default function CompareTileConfigPopover({
             ))}
           </Select>
         </FormControl>
+
+        {tile.baseLayer !== "satellite" && (
+          <Box>
+            <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 0.4 }}>
+              Basemap features (click to hide/show)
+            </Typography>
+            <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.5 }}>
+              {FEATURE_CATEGORIES.map((cat) => {
+                const hiddenList = Array.isArray(tile.hiddenBasemapFeatures)
+                  ? tile.hiddenBasemapFeatures
+                  : [];
+                const isHidden = hiddenList.includes(cat.id);
+                return (
+                  <Chip
+                    key={cat.id}
+                    size="small"
+                    label={cat.label}
+                    color={isHidden ? "default" : "primary"}
+                    variant={isHidden ? "outlined" : "filled"}
+                    onClick={() => {
+                      const next = isHidden
+                        ? hiddenList.filter((id) => id !== cat.id)
+                        : [...hiddenList, cat.id];
+                      onUpdateTile(tile.tile_id, { hiddenBasemapFeatures: next });
+                    }}
+                    sx={{
+                      height: 21,
+                      fontSize: "0.66rem",
+                      textDecoration: isHidden ? "line-through" : "none",
+                      opacity: isHidden ? 0.6 : 1,
+                    }}
+                  />
+                );
+              })}
+            </Box>
+          </Box>
+        )}
 
         <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
           <Typography variant="caption" color="text.secondary">

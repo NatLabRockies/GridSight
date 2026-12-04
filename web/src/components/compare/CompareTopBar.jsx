@@ -3,8 +3,11 @@ import {
   Box,
   Button,
   Chip,
+  Divider,
   FormControl,
   IconButton,
+  ListSubheader,
+  Menu,
   MenuItem,
   Paper,
   Select,
@@ -14,6 +17,7 @@ import {
   Tooltip,
   Typography,
 } from "@mui/material";
+import { apiFetch } from "../../lib/apiFetch.js";
 import AddIcon from "@mui/icons-material/Add";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import ChevronLeftIcon from "@mui/icons-material/ChevronLeft";
@@ -58,6 +62,7 @@ export default function CompareTopBar({
   gridPreset = "even",
   onGridPresetChange,
   onAddTile,
+  onAddTileFromPerspective,
   tileCount = 0,
   alignment,
   onAlignmentChange,
@@ -98,6 +103,27 @@ export default function CompareTopBar({
   const draggingRef = useRef(false);
   const debounceTimerRef = useRef(null);
   const maxStep = Math.max(0, (totalSteps || 0) - 1);
+
+  const [addTileAnchor, setAddTileAnchor] = useState(null);
+  const [savedPerspectives, setSavedPerspectives] = useState([]);
+
+  const handleOpenAddTileMenu = (e) => {
+    if (!onAddTileFromPerspective) {
+      onAddTile?.();
+      return;
+    }
+    setAddTileAnchor(e.currentTarget);
+    apiFetch("/api/perspectives", { name: "listPerspectivesForAddTile" })
+      .then((res) => {
+        const list = Array.isArray(res) ? res : res?.perspectives || [];
+        const single = list.filter((p) => {
+          const vs = p?.view_state || {};
+          return !vs.compare?.active && vs.scenario?.project && vs.scenario?.scenario;
+        });
+        setSavedPerspectives(single);
+      })
+      .catch(() => setSavedPerspectives([]));
+  };
 
   useEffect(() => {
     if (!draggingRef.current) setDraftStep(stepIndex);
@@ -201,17 +227,67 @@ export default function CompareTopBar({
               ))}
             </ToggleButtonGroup>
             {onAddTile && tileCount < 9 && (
-              <Tooltip title="Add a new configurable map tile (can zoom into a city or show a different metric of the same scenario)">
-                <Button
-                  size="small"
-                  variant="outlined"
-                  startIcon={<AddIcon sx={{ fontSize: 14 }} />}
-                  onClick={onAddTile}
-                  sx={{ textTransform: "none", py: 0.3, px: 0.85, fontSize: "0.72rem" }}
+              <>
+                <Tooltip title="Add a tile from a saved Perspective or clone a scenario slice">
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    startIcon={<AddIcon sx={{ fontSize: 14 }} />}
+                    onClick={handleOpenAddTileMenu}
+                    sx={{ textTransform: "none", py: 0.3, px: 0.85, fontSize: "0.72rem" }}
+                  >
+                    Tile
+                  </Button>
+                </Tooltip>
+                <Menu
+                  anchorEl={addTileAnchor}
+                  open={Boolean(addTileAnchor)}
+                  onClose={() => setAddTileAnchor(null)}
+                  slotProps={{ paper: { sx: { minWidth: 250, maxHeight: 380 } } }}
                 >
-                  Tile
-                </Button>
-              </Tooltip>
+                  <MenuItem
+                    onClick={() => {
+                      setAddTileAnchor(null);
+                      onAddTile?.();
+                    }}
+                    sx={{ fontSize: "0.8rem", fontWeight: 600 }}
+                  >
+                    + New Tile from Active Slice
+                  </MenuItem>
+                  <Divider />
+                  <ListSubheader sx={{ fontSize: "0.7rem", lineHeight: "26px" }}>
+                    Add from Saved Perspective
+                  </ListSubheader>
+                  {savedPerspectives.length === 0 ? (
+                    <MenuItem disabled sx={{ fontSize: "0.75rem" }}>
+                      No single-scenario perspectives saved yet
+                    </MenuItem>
+                  ) : (
+                    savedPerspectives.map((p) => {
+                      const scen = p.view_state?.scenario;
+                      return (
+                        <MenuItem
+                          key={p.id}
+                          onClick={() => {
+                            setAddTileAnchor(null);
+                            onAddTileFromPerspective?.(p);
+                          }}
+                          sx={{ display: "flex", flexDirection: "column", alignItems: "flex-start", py: 0.6 }}
+                        >
+                          <Typography variant="caption" sx={{ fontWeight: 600 }}>
+                            {p.name}
+                          </Typography>
+                          {scen && (
+                            <Typography variant="caption" sx={{ fontSize: "0.66rem", color: "text.secondary" }}>
+                              {scen.project} / {scen.scenario}
+                            </Typography>
+                          )}
+                        </MenuItem>
+                      );
+                    })
+                  )}
+                </Menu>
+              </>
             )}
           </Box>
         )}

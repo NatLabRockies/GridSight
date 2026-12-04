@@ -142,6 +142,7 @@ describe("compareStyling 4-flavor delta engine", () => {
       genRadiusMult: 2.5,
       txWidthMult: 3.0,
       layerStyles: { GeneratorLayer: { radiusScale: 0.12, opacity: 0.9 } },
+      hiddenBasemapFeatures: ["streets", "highways"],
       sourcePerspectiveId: 42,
     });
     expect(tile.cameraLink).toBe("independent");
@@ -151,6 +152,7 @@ describe("compareStyling 4-flavor delta engine", () => {
     expect(tile.genRadiusMult).toBe(2.5);
     expect(tile.txWidthMult).toBe(3.0);
     expect(tile.layerStyles.GeneratorLayer.radiusScale).toBe(0.12);
+    expect(tile.hiddenBasemapFeatures).toEqual(["highways", "streets"]);
     expect(tile.sourcePerspectiveId).toBe(42);
 
     const fc = buildInsetExtentGeoJson([

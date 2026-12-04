@@ -50,6 +50,7 @@ export function withoutTransientStyle(localStyle) {
 export function captureViewState({
   viewState,
   baseLayer,
+  hiddenBasemapFeatures,
   scenarioState,
   genericLayerVisibility,
   genericLayerLocalStyle,
@@ -77,6 +78,11 @@ export function captureViewState({
       pitch: viewState.pitch ?? 0,
     } : null,
     basemap: baseLayer ?? null,
+    hiddenBasemapFeatures: Array.isArray(hiddenBasemapFeatures)
+      ? [...hiddenBasemapFeatures].sort()
+      : hiddenBasemapFeatures instanceof Set
+        ? [...hiddenBasemapFeatures].sort()
+        : null,
     scenario: {
       project: scenarioState?.project ?? '',
       scenario: scenarioState?.scenario ?? '',
@@ -159,7 +165,7 @@ export function applyViewState(blob, dispatchers = {}) {
   }
 
   const {
-    setViewState, setBaseLayer, updateScenarioState,
+    setViewState, setBaseLayer, setHiddenBasemapFeatures, updateScenarioState,
     setGenericLayerVisibility, setGenericLayerLocalStyle,
     updateClockState, setOpenScenarioCharts, setAiAnchorModes,
     setSidebarMode, setExpandedExt, setLegendOpen, mapRef,
@@ -189,6 +195,9 @@ export function applyViewState(blob, dispatchers = {}) {
 
   if (blob.basemap && setBaseLayer) {
     setBaseLayer(blob.basemap);
+  }
+  if (Array.isArray(blob.hiddenBasemapFeatures) && setHiddenBasemapFeatures) {
+    setHiddenBasemapFeatures(blob.hiddenBasemapFeatures);
   }
 
   if (blob.layers?.visibility && setGenericLayerVisibility) {

@@ -1232,14 +1232,34 @@ def set_scenario(project: str, scenario: str) -> str:
 
 
 @mcp.tool()
-def pan_map(latitude: float, longitude: float, zoom: float = 5.0) -> str:
-    """Pan and zoom the GridSight map to specific coordinates.
+def pan_map(
+    latitude: float,
+    longitude: float,
+    zoom: float = 5.0,
+    tile_id: str | None = None,
+) -> str:
+    """Pan and zoom the GridSight map (or a specific Compare tile) to coordinates.
 
     Args:
         latitude: Target latitude in decimal degrees (e.g. 39.5 for center of US)
         longitude: Target longitude in decimal degrees (e.g. -98.0 for center of US)
         zoom: Map zoom level — 2=continent, 4=country, 6=multi-state, 8=state, 12=city
+        tile_id: Optional Compare tile_id to pan/zoom independently in-place
+            (switches that tile's cameraLink to 'independent').
     """
+    if tile_id:
+        return _inject("mcp", {
+            "type": "patch-compare-tile",
+            "tileId": tile_id,
+            "patch": {
+                "cameraLink": "independent",
+                "camera": {
+                    "latitude": latitude,
+                    "longitude": longitude,
+                    "zoom": zoom,
+                },
+            },
+        })
     return _inject("viewport", {
         "latitude": latitude,
         "longitude": longitude,
@@ -1248,21 +1268,46 @@ def pan_map(latitude: float, longitude: float, zoom: float = 5.0) -> str:
 
 
 @mcp.tool()
-def set_basemap(basemap: str) -> str:
-    """Change the GridSight map's base layer (background tiles).
+def set_basemap(
+    basemap: str | None = None,
+    hidden_features: list[str] | None = None,
+    tile_id: str | None = None,
+) -> str:
+    """Change the map's base layer and/or vector basemap feature visibility.
 
-    Canonical schema lives in lib/ai/tool_catalog.py (shared with the web chat);
-    this injects the same 'set-basemap' bus payload the in-app assistant uses.
+    Works identically on the main single-scenario map (tile_id=None) or routed
+    live to an individual Compare tile (tile_id="<tile_id>").
 
     Args:
-        basemap: One of 'dark-matter' (dark, minimal — default), 'positron'
-            (light, minimal), 'voyager' (light with more detail), or 'satellite'
-            (Esri aerial imagery). Use 'satellite' for aerial/photographic context.
+        basemap: Optional — one of 'dark-matter' (dark, minimal — default),
+            'positron' (light, minimal), 'voyager' (light with more detail),
+            or 'satellite' (Esri aerial imagery).
+        hidden_features: Optional list of vector basemap feature categories to
+            hide: any subset of ['streets', 'highways', 'water', 'waterways',
+            'labels']. Pass [] to show all features.
+        tile_id: Optional Compare tile_id to update in-place without affecting
+            other tiles.
     """
     valid = ("dark-matter", "positron", "voyager", "satellite")
-    if basemap not in valid:
+    if basemap is not None and basemap not in valid:
         return f"Unknown basemap '{basemap}'. Valid options: {', '.join(valid)}."
-    return _inject("mcp", {"type": "set-basemap", "basemap": basemap})
+    if tile_id:
+        patch: dict[str, Any] = {}
+        if basemap is not None:
+            patch["baseLayer"] = basemap
+        if hidden_features is not None:
+            patch["hiddenBasemapFeatures"] = list(hidden_features)
+        return _inject("mcp", {
+            "type": "patch-compare-tile",
+            "tileId": tile_id,
+            "patch": patch,
+        })
+    payload: dict[str, Any] = {"type": "set-basemap"}
+    if basemap is not None:
+        payload["basemap"] = basemap
+    if hidden_features is not None:
+        payload["hiddenFeatures"] = list(hidden_features)
+    return _inject("mcp", payload)
 
 
 @mcp.tool()
@@ -1362,15 +1407,36 @@ def open_chart(
 
 
 @mcp.tool()
-def set_layer_visibility(layer_id: str, visible: bool) -> str:
-    """Show or hide a specific map layer in GridSight.
+def set_layer_visibility(
+    layer_id: str,
+    visible: bool,
+    tile_id: str | None = None,
+) -> str:
+    """Show or hide a specific map layer (or a layer on a specific Compare tile).
 
-    Use list_layers() to find valid layer_id values.
+    Use list_layers() to find valid layer_id values. When targeting a Compare
+    tile via `tile_id`, pass 'generators'/'GeneratorLayer' or
+    'transmission'/'TransmissionLayer'.
 
     Args:
-        layer_id: Layer identifier from list_layers()
+        layer_id: Layer identifier from list_layers(), or 'generators' / 'transmission'
         visible:  True to show the layer, False to hide it
+        tile_id:  Optional Compare tile_id to update in-place
     """
+    if tile_id:
+        low = str(layer_id).lower()
+        patch: dict[str, Any] = {}
+        if "gen" in low:
+            patch["showGenerators"] = bool(visible)
+        elif "trans" in low or "tx" in low or "line" in low:
+            patch["showTransmission"] = bool(visible)
+        else:
+            return f"Unknown tile layer '{layer_id}'. Use 'generators' or 'transmission'."
+        return _inject("mcp", {
+            "type": "patch-compare-tile",
+            "tileId": tile_id,
+            "patch": patch,
+        })
     # Use the merge-safe 'mcp' command, NOT the 'layers:visibility' sync
     # channel: that channel REPLACES the whole visibility map, so a
     # single-entry payload would hide every other layer.
@@ -1684,14 +1750,23 @@ def set_visible_layers(layer_ids: list[int]) -> Any:
     return _layer_tool("set_visible_layers", dict(layer_ids=layer_ids))
 
 @mcp.tool()
-def set_layer_options(layer_id: int, options: dict) -> str:
+def set_layer_options(
+    layer_id: int | str,
+    options: dict,
+    tile_id: str | None = None,
+) -> str:
     """Set display options on a layer (merged into its local style), live.
+
+    Works on the main single-scenario map (tile_id=None) OR routed live to a
+    specific Compare tile (tile_id="<tile_id>", where layer_id can be a numeric
+    layer ID or 'GeneratorLayer' / 'TransmissionLayer' / 'generators' / 'transmission').
 
     Common keys (all optional):
       Any layer:     opacity (0-1), filled, stroked, staticFillColor /
                      staticLineColor ([r,g,b,a] or '#rrggbb'), legendLabel
                      (adds a one-swatch legend entry for a single-color layer),
-                     lineWidthMinPixels, lineWidthMaxPixels, lineWidthUnits.
+                     lineWidthScale, lineWidthMinPixels, lineWidthMaxPixels,
+                     lineWidthUnits.
       GeneratorLayer: generationVisible, capacityVisible, curtailmentVisible,
                      capacityProperty (e.g. 'nameplate_mw'), capacitySource
                      'availability' (default: hourly available MW, so solar
@@ -1708,6 +1783,20 @@ def set_layer_options(layer_id: int, options: dict) -> str:
     for k, v in list(opts.items()):
         if isinstance(v, str) and k.endswith("Color") and v.startswith("#") and len(v) == 7:
             opts[k] = [int(v[1:3], 16), int(v[3:5], 16), int(v[5:7], 16), 220]
+    if tile_id:
+        low = str(layer_id).lower()
+        if low in ("gen", "generator", "generators", "generatorlayer"):
+            layer_key = "GeneratorLayer"
+        elif low in ("tx", "trans", "transmission", "transmissionlayer"):
+            layer_key = "TransmissionLayer"
+        else:
+            layer_key = str(layer_id)
+        return _inject("mcp", {
+            "type": "patch-compare-tile",
+            "tileId": tile_id,
+            "layerKey": layer_key,
+            "layerStylePatch": opts,
+        })
     return _inject("mcp", {"type": "set-layer-geo-mapping", "layerId": layer_id, "style": opts})
 
 
@@ -2140,9 +2229,78 @@ def get_comparison_entity_series(
     return r.json()
 
 
+def _hydrate_compare_tiles_from_perspectives(
+    slots: list[dict] | None,
+    tiles: list[dict] | None,
+) -> tuple[list[dict], list[dict] | None]:
+    """Resolve any `perspective_id` entries on Compare tiles via GET /api/perspectives/{id}.
+
+    A Perspective is equivalent to a styled single-scenario tile: its scenario,
+    camera (`view`), basemap, `hiddenBasemapFeatures`, and `layers.localStyle`
+    hydrate the tile automatically while any explicit keys on the tile dict
+    override the Perspective's defaults.
+    """
+    resolved_slots = [dict(s) for s in (slots or [])]
+    if not tiles:
+        return resolved_slots, tiles
+
+    def _ensure_slot(project: str, scenario: str, label: str | None = None) -> str:
+        for s in resolved_slots:
+            if s.get("project") == project and s.get("scenario") == scenario:
+                return str(s["slot_id"])
+        sid = f"slot-{len(resolved_slots) + 1}"
+        resolved_slots.append({
+            "slot_id": sid,
+            "project": project,
+            "scenario": scenario,
+            "label": label or scenario,
+            "window_preset": "full",
+            "start_ts": None,
+            "end_ts": None,
+        })
+        return sid
+
+    resolved_tiles: list[dict] = []
+    for idx, raw in enumerate(tiles):
+        t = dict(raw)
+        pid = t.pop("perspective_id", None)
+        if pid is None:
+            pid = t.get("sourcePerspectiveId")
+        if pid is not None:
+            try:
+                persp = _api("GET", f"/api/perspectives/{int(pid)}")
+            except Exception:
+                persp = None
+            if isinstance(persp, dict):
+                vs = persp.get("view_state") or {}
+                scen = vs.get("scenario") or {}
+                proj = scen.get("project")
+                scen_name = scen.get("scenario")
+                if proj and scen_name and not t.get("slot_id"):
+                    t["slot_id"] = _ensure_slot(proj, scen_name)
+                t.setdefault("title", persp.get("name") or scen_name or f"Tile {idx + 1}")
+                t.setdefault("renderMode", "raw")
+                if vs.get("basemap") and not t.get("baseLayer"):
+                    t["baseLayer"] = vs["basemap"]
+                if isinstance(vs.get("hiddenBasemapFeatures"), list) and "hiddenBasemapFeatures" not in t:
+                    t["hiddenBasemapFeatures"] = vs["hiddenBasemapFeatures"]
+                p_cam = vs.get("view") or vs.get("camera")
+                if isinstance(p_cam, dict) and "camera" not in t:
+                    t["camera"] = p_cam
+                    t.setdefault("cameraLink", "independent")
+                local_style = (vs.get("layers") or {}).get("localStyle")
+                if isinstance(local_style, dict) and local_style and "layerStyles" not in t:
+                    t["layerStyles"] = local_style
+                t["sourcePerspectiveId"] = int(pid)
+        t.setdefault("tile_id", f"tile-{idx + 1}")
+        resolved_tiles.append(t)
+
+    return resolved_slots, resolved_tiles
+
+
 @mcp.tool()
 def configure_compare_tiles(
-    slots: list[dict],
+    slots: list[dict] | None = None,
     tiles: list[dict] | None = None,
     layout_mode: str = "grid",
     grid_preset: str = "hero_left",
@@ -2161,40 +2319,35 @@ def configure_compare_tiles(
 ) -> str:
     """Open and configure the Cross-Scenario Comparison / Multi-Tile workspace live.
 
-    Supports both cross-scenario comparisons AND single-scenario multi-scale
-    views (e.g., a state-wide Hero Left overview tile alongside independent
-    zoomed-in city inset tiles with custom basemaps, layers, or metrics).
+    A saved Perspective is equivalent to a styled tile: configure any single
+    scenario using the standard tools (set_scenario, set_basemap, pan_map,
+    set_layer_options, save_view), then route its `perspective_id` directly to
+    a tile here. You can also patch any live tile in-place afterward by passing
+    `tile_id` to set_basemap / pan_map / set_layer_options / set_layer_visibility.
 
     Args:
-        slots: List of ScenarioSlice dicts:
+        slots: Optional list of ScenarioSlice dicts (auto-populated from
+            perspectives if omitted):
             [{"slot_id": "s1", "project": "CATS-TEST", "scenario": "weather-2019-opflow",
               "label": "2019 OpFlow", "window_preset": "full"}, ...]
-        tiles: Optional list of per-tile configs (multiple tiles may point to the
-            same slot_id!):
-            [{"tile_id": "overview", "title": "California Overview", "slot_id": "s1",
-              "renderMode": "raw", "cameraLink": "independent",
-              "camera": {"longitude": -119.5, "latitude": 37.2, "zoom": 5.4}},
-             {"tile_id": "sf", "title": "SF Bay Area", "slot_id": "s1",
-              "renderMode": "raw", "cameraLink": "independent",
-              "camera": {"longitude": -122.25, "latitude": 37.75, "zoom": 8.7},
-              "baseLayer": "satellite"},
-             {"tile_id": "la", "title": "Los Angeles Tx", "slot_id": "s1",
-              "renderMode": "raw", "cameraLink": "independent",
-              "camera": {"longitude": -118.24, "latitude": 34.05, "zoom": 8.8},
-              "showGenerators": False, "showTransmission": True, "txMetric": "loading_pct"}]
+        tiles: Optional list of per-tile configs. Each entry may reference a
+            saved Perspective directly (`{"tile_id": "la", "perspective_id": 14}`)
+            or a `slot_id` with comparison-specific overrides (`renderMode`,
+            `cameraLink`, `deltaFlavor`, `genRadiusMult`, `txWidthMult`, etc.).
         layout_mode: "grid" | "delta" | "swipe"
         grid_preset: "hero_left" | "hero_top" | "even"
         tile_tree: Optional custom BSP split tree ({type:"split", direction:"row"|"col",
             ratio:0.65, first:..., second:...} or {type:"leaf", slotId:"<tile_id>"}).
     """
+    resolved_slots, resolved_tiles = _hydrate_compare_tiles_from_perspectives(slots, tiles)
     cfg: dict[str, Any] = {
         "version": 1,
         "layoutMode": layout_mode,
         "gridPreset": grid_preset,
         "tileTree": tile_tree,
-        "slots": slots,
-        "tiles": tiles,
-        "baselineSlotId": baseline_slot_id or (slots[0].get("slot_id") if slots else None),
+        "slots": resolved_slots,
+        "tiles": resolved_tiles,
+        "baselineSlotId": baseline_slot_id or (resolved_slots[0].get("slot_id") if resolved_slots else None),
         "alignment": alignment,
         "aggMode": agg_mode,
         "stepIndex": step_index,

@@ -1439,6 +1439,7 @@ export function App() {
     return captureViewState({
       viewState: liveView,
       baseLayer: BaseLayer,
+      hiddenBasemapFeatures: hiddenBasemapCategories,
       scenarioState,
       genericLayerVisibility: map.state.visibility,
       genericLayerLocalStyle: map.state.localStyle,
@@ -1557,11 +1558,16 @@ export function App() {
             });
             ui.setLegendCollapsed(false);
           }
-        } else if (payload.type === 'set-basemap' && payload.basemap) {
-          // Agent/MCP-driven base-layer switch (e.g. "enhance" → satellite).
-          // basemapById falls back to the default for an unknown id, so the
-          // resolved .id is always valid.
-          updateBaseLayer(basemapById(payload.basemap).id);
+        } else if (payload.type === 'set-basemap' && (payload.basemap || Array.isArray(payload.hiddenFeatures))) {
+          // Agent/MCP-driven base-layer switch (e.g. "enhance" → satellite) and optional hidden basemap features.
+          if (payload.basemap) {
+            updateBaseLayer(basemapById(payload.basemap).id);
+          }
+          if (Array.isArray(payload.hiddenFeatures)) {
+            const next = new Set(payload.hiddenFeatures);
+            setHiddenBasemapCategories(next);
+            saveHiddenCategories(next);
+          }
         } else if (payload.type === 'inspect-layers' && payload.requestId) {
           // MCP inspect_layers: summarize the deck.gl layers drawn right now.
           const KEYS = ['radiusScale', 'radiusMinPixels', 'radiusMaxPixels', 'radiusUnits',
@@ -1715,6 +1721,11 @@ export function App() {
   applyDispatchersRef.current = {
     setViewState,
     setBaseLayer: updateBaseLayer,
+    setHiddenBasemapFeatures: (arr) => {
+      const next = new Set(arr || []);
+      setHiddenBasemapCategories(next);
+      saveHiddenCategories(next);
+    },
     updateScenarioState,
     // When a perspective is applied, the chapter is the AUTHORITY for
     // which layers are visible. Layers absent from the chapter's
@@ -1817,6 +1828,11 @@ export function App() {
       scenario: slot.scenario,
     }));
     if (tileBase) updateBaseLayer(basemapById(tileBase).id);
+    if (Array.isArray(tile?.hiddenBasemapFeatures)) {
+      const nextHidden = new Set(tile.hiddenBasemapFeatures);
+      setHiddenBasemapCategories(nextHidden);
+      saveHiddenCategories(nextHidden);
+    }
     if (tileCam && Number.isFinite(tileCam.longitude) && Number.isFinite(tileCam.latitude)) {
       setViewState((prev) => ({
         ...prev,
@@ -1901,6 +1917,7 @@ export function App() {
           cameraLink: 'independent',
           camera: capturedCamera,
           baseLayer: BaseLayer,
+          hiddenBasemapFeatures: [...hiddenBasemapCategories].sort(),
           showGenerators: showGen,
           showTransmission: showTx,
           genRadiusMult: null,
@@ -1944,7 +1961,7 @@ export function App() {
     setCompareMountKey((k) => k + 1);
     setTileStylingSession(null);
     setCompareOpen(true);
-  }, [tileStylingSession, map.state.configs, map.state.localStyle, map.state.visibility, viewState, BaseLayer]);
+  }, [tileStylingSession, map.state.configs, map.state.localStyle, map.state.visibility, viewState, BaseLayer, hiddenBasemapCategories]);
 
   // ── Render ────────────────────────────────────────────────────────────────
   // The `?view=chartTray` path used to live here as an early-return branch

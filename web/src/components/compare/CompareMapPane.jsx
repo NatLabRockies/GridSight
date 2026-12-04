@@ -13,6 +13,7 @@ import {
   rawGeneratorRadius,
   rawLineWidth,
 } from "../../lib/compareStyling.js";
+import { applyFeatureVisibility } from "../../lib/basemaps.js";
 import { useApplyDeckLayers } from "../../lib/useApplyDeckLayers.js";
 
 const EMPTY_ARR = [];
@@ -176,6 +177,7 @@ export default function CompareMapPane({
   genRadiusMult = null,
   txWidthMult = null,
   layerStyles = null,
+  hiddenBasemapFeatures = null,
   renderMode = "delta", // "delta" | "raw_a" | "raw_b"
   deltaFlavor = "alpha_emphasis",
   alphaFloor = 28,
@@ -234,6 +236,28 @@ export default function CompareMapPane({
       ro.disconnect();
     };
   }, []);
+
+  const hiddenFeaturesSig = Array.isArray(hiddenBasemapFeatures)
+    ? hiddenBasemapFeatures.join(",")
+    : "";
+
+  const applyBasemapVisibility = () => {
+    const map = mapRef.current?.getMap?.();
+    if (!map) return;
+    applyFeatureVisibility(map, new Set(hiddenBasemapFeatures || []));
+  };
+
+  useEffect(() => {
+    const map = mapRef.current?.getMap?.();
+    if (!map) return;
+    applyBasemapVisibility();
+    const onStyleData = () => applyBasemapVisibility();
+    map.on?.("styledata", onStyleData);
+    return () => {
+      map.off?.("styledata", onStyleData);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hiddenFeaturesSig, mapStyle]);
 
   const reportBounds = () => {
     if (!onBoundsChange) return;
@@ -624,7 +648,10 @@ export default function CompareMapPane({
           interactive={interactive && !resizing}
           mapStyle={mapStyle}
           style={{ width: "100%", height: "100%" }}
-          onLoad={reportBounds}
+          onLoad={() => {
+            applyBasemapVisibility();
+            reportBounds();
+          }}
           onMove={(evt) => onCameraChange?.(evt.viewState, paneId)}
           onMoveEnd={(evt) => {
             reportBounds();

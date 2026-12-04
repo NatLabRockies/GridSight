@@ -532,6 +532,9 @@ export function normalizeTileConfig(raw, fallbackSlotId = null, idx = 0) {
     raw?.layerStyles && typeof raw.layerStyles === "object"
       ? JSON.parse(JSON.stringify(raw.layerStyles))
       : null;
+  const hiddenBasemapFeatures = Array.isArray(raw?.hiddenBasemapFeatures)
+    ? [...new Set(raw.hiddenBasemapFeatures.map(String))].sort()
+    : null;
   return {
     tile_id: tileId,
     title: raw?.title ? String(raw.title) : "",
@@ -540,6 +543,7 @@ export function normalizeTileConfig(raw, fallbackSlotId = null, idx = 0) {
     cameraLink: raw?.cameraLink === "independent" ? "independent" : "linked",
     camera: cam,
     baseLayer: raw?.baseLayer || null,
+    hiddenBasemapFeatures,
     showGenerators: raw?.showGenerators === undefined ? null : raw.showGenerators,
     showTransmission: raw?.showTransmission === undefined ? null : raw.showTransmission,
     genMetric: raw?.genMetric || null,

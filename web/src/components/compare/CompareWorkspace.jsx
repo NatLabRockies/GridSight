@@ -630,6 +630,81 @@ export default function CompareWorkspace({
     ensureExplicitTiles((prev) => [...prev, newTile]);
   }, [targetSlot, baselineSlot, slots, effectiveTiles.length, camera, ensureExplicitTiles]);
 
+  const handleAddTileFromPerspective = useCallback(
+    (persp) => {
+      const vs = persp?.view_state || {};
+      const proj = vs.scenario?.project;
+      const scen = vs.scenario?.scenario;
+      let targetSlotIdForTile = (targetSlot || baselineSlot || slots[0])?.slot_id || "slot-1";
+      if (proj && scen) {
+        const existing = slots.find((s) => s.project === proj && s.scenario === scen);
+        if (existing) {
+          targetSlotIdForTile = existing.slot_id;
+        } else {
+          const newSlotId = `slot-${Date.now().toString(36)}`;
+          targetSlotIdForTile = newSlotId;
+          setSlots((prev) => [
+            ...prev,
+            {
+              slot_id: newSlotId,
+              project: proj,
+              scenario: scen,
+              label: scen,
+              window_preset: "full",
+              start_ts: null,
+              end_ts: null,
+            },
+          ]);
+        }
+      }
+      const pCam = vs.view || vs.camera || null;
+      const newTileId = `tile-${Date.now().toString(36)}`;
+      const newTile = normalizeTileConfig({
+        tile_id: newTileId,
+        title: persp?.name || scen || `Tile ${effectiveTiles.length + 1}`,
+        slot_id: targetSlotIdForTile,
+        renderMode: "raw",
+        cameraLink: pCam && Number.isFinite(pCam.longitude) ? "independent" : "linked",
+        camera: pCam && Number.isFinite(pCam.longitude) ? pCam : null,
+        baseLayer: vs.basemap || null,
+        hiddenBasemapFeatures: Array.isArray(vs.hiddenBasemapFeatures)
+          ? vs.hiddenBasemapFeatures
+          : null,
+        layerStyles:
+          vs.layers?.localStyle && Object.keys(vs.layers.localStyle).length > 0
+            ? vs.layers.localStyle
+            : null,
+        sourcePerspectiveId: persp?.id ?? null,
+      });
+      ensureExplicitTiles((prev) => [...prev, newTile]);
+    },
+    [targetSlot, baselineSlot, slots, effectiveTiles.length, ensureExplicitTiles],
+  );
+
+  // Live MCP routing: allow single-scenario MCP tools (set_basemap, pan_map,
+  // set_layer_options, set_layer_visibility) to patch a specific tile in-place
+  // via `tile_id` without unmounting or interrupting playback.
+  useEffect(() => {
+    if (isPopout) return;
+    return bus.subscribe("mcp", (payload) => {
+      if (payload?.type !== "patch-compare-tile" || !payload.tileId) return;
+      const targetId = String(payload.tileId);
+      ensureExplicitTiles((prev) =>
+        prev.map((t) => {
+          if (t.tile_id !== targetId) return t;
+          let next = { ...t, ...(payload.patch || {}) };
+          if (payload.layerStylePatch && typeof payload.layerStylePatch === "object") {
+            const lk = String(payload.layerKey || "GeneratorLayer");
+            const curStyles = { ...(t.layerStyles || {}) };
+            curStyles[lk] = { ...(curStyles[lk] || {}), ...payload.layerStylePatch };
+            next.layerStyles = curStyles;
+          }
+          return normalizeTileConfig(next, next.slot_id);
+        }),
+      );
+    });
+  }, [isPopout, ensureExplicitTiles]);
+
   const handleSplitTile = useCallback(
     (targetTileId, direction = "row") => {
       const src = effectiveTiles.find((t) => t.tile_id === targetTileId) || effectiveTiles[0];
@@ -1293,6 +1368,7 @@ export default function CompareWorkspace({
       genRadiusMult: tile.genRadiusMult ?? genRadiusMult,
       txWidthMult: tile.txWidthMult ?? txWidthMult,
       layerStyles: tile.layerStyles || null,
+      hiddenBasemapFeatures: tile.hiddenBasemapFeatures || null,
       baseLayer: tile.baseLayer || baseLayer,
       camera: tile.cameraLink === "independent" && tile.camera ? tile.camera : camera,
     });
@@ -1383,6 +1459,7 @@ export default function CompareWorkspace({
             genRadiusMult={genRadiusMult}
             txWidthMult={txWidthMult}
             layerStyles={popoutLayerStyles}
+            hiddenBasemapFeatures={popoutSpec?.hiddenBasemapFeatures || null}
             genFc={pairRes.genFc}
             genValues={pairRes.genValues}
             genVersion={pairRes.genVersion}
@@ -1485,6 +1562,7 @@ export default function CompareWorkspace({
         gridPreset={gridPreset}
         onGridPresetChange={handleGridPresetChange}
         onAddTile={handleAddTile}
+        onAddTileFromPerspective={handleAddTileFromPerspective}
         tileCount={effectiveTiles.length}
         alignment={alignment}
         onAlignmentChange={(next) => {
@@ -1861,6 +1939,7 @@ export default function CompareWorkspace({
                   genRadiusMult={tile.genRadiusMult ?? genRadiusMult}
                   txWidthMult={tile.txWidthMult ?? txWidthMult}
                   layerStyles={tile.layerStyles || null}
+                  hiddenBasemapFeatures={tile.hiddenBasemapFeatures || null}
                   genFc={pairRes.genFc}
                   genValues={pairRes.genValues}
                   genVersion={pairRes.genVersion}
@@ -2042,18 +2121,22 @@ export default function CompareWorkspace({
                 ]);
               }
             }
+            const pCam = vs.view || vs.camera || null;
             const patch = {
               title: persp?.name || "",
               renderMode: "raw",
               baseLayer: vs.basemap || null,
+              hiddenBasemapFeatures: Array.isArray(vs.hiddenBasemapFeatures)
+                ? vs.hiddenBasemapFeatures
+                : null,
               layerStyles:
                 vs.layers?.localStyle && Object.keys(vs.layers.localStyle).length > 0
                   ? vs.layers.localStyle
                   : null,
               sourcePerspectiveId: persp?.id ?? null,
               ...(targetSlotIdForTile ? { slot_id: targetSlotIdForTile } : {}),
-              ...(vs.camera && Number.isFinite(vs.camera.longitude)
-                ? { cameraLink: "independent", camera: vs.camera }
+              ...(pCam && Number.isFinite(pCam.longitude)
+                ? { cameraLink: "independent", camera: pCam }
                 : {}),
             };
             handleUpdateTile(tileId, patch);
