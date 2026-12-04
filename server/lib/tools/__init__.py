@@ -54,6 +54,7 @@ class ToolContext:
     db: Any = None
     registry: Any = None
     inject_bus: Callable[[str, dict[str, Any]], Any] | None = None
+    compare_active: bool | None = None
 
     def for_extension(self, extension_name: str) -> ToolContext:
         """Return a narrowed context bound to a specific extension."""
@@ -64,6 +65,7 @@ class ToolContext:
             db=None,  # Extensions use sanctioned APIs, not raw core SQLite sessions.
             registry=None,
             inject_bus=self.inject_bus,
+            compare_active=self.compare_active,
         )
 
     def as_dict(self) -> dict[str, Any]:
@@ -74,6 +76,7 @@ class ToolContext:
             "db": self.db,
             "registry": self.registry,
             "inject_bus": self.inject_bus,
+            "compare_active": self.compare_active,
         }
 
 

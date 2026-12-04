@@ -142,3 +142,42 @@ def test_deterministic_tool_eval_suite_passes():
     ]
     assert report.avg_efficiency_ratio == 1.0
     assert report.telemetry["total_calls"] >= 9
+    # Verify compact entity-series payload stays lean (< 3 KB instead of 50 KB)
+    es_bytes = report.telemetry["by_tool"]["get_comparison_entity_series"]["avg_response_bytes"]
+    assert es_bytes < 3000, f"get_comparison_entity_series payload too large: {es_bytes} bytes"
+
+
+def test_context_budget_prunes_stale_tool_payloads_and_scopes_tools():
+    from lib.ai.context_budget import compact_conversation_history, select_tools_for_prompt
+
+    big_blob = json.dumps({"status": "ok", "rows": [{"x": i} for i in range(500)]})
+    msgs = [
+        {"role": "system", "content": "sys"},
+        {"role": "user", "content": "turn 1 intent"},
+        {"role": "tool", "name": "run_sql_query", "content": big_blob},
+        {"role": "assistant", "content": "turn 1 reply"},
+        {"role": "user", "content": "turn 2 intent"},
+        {"role": "tool", "name": "update_map_view", "content": '{"status": "ok"}'},
+        {"role": "assistant", "content": "turn 2 reply"},
+        {"role": "user", "content": "turn 3 intent"},
+    ]
+    pruned = compact_conversation_history(msgs, keep_recent_user_turns=2)
+    assert pruned[1]["content"] == "turn 1 intent"
+    assert len(pruned[2]["content"]) < 300
+    assert '"pruned": true' in pruned[2]["content"]
+    assert pruned[5]["content"] == '{"status": "ok"}'
+
+    sql_tools = select_tools_for_prompt("Run a SQL query to find max load", UNIFIED_TOOLS)
+    sql_names = {t["function"]["name"] for t in sql_tools}
+    assert "run_sql_query" in sql_names
+    assert len(sql_names) < len(UNIFIED_TOOLS.names())
+
+
+def test_select_reasoning_effort_routes_simple_vs_complex():
+    from lib.ai.context_budget import select_reasoning_effort
+
+    assert select_reasoning_effort("Hide streets on tile-2 and zoom to LA") == "none"
+    assert select_reasoning_effort("Create a 2-chapter story named California Grid Tour") == "none"
+    assert select_reasoning_effort("Find the maximum load in bulk_eval_proj__high_re.load") == "none"
+    assert select_reasoning_effort("Join availability and generation to compute curtailment") == "medium"
+    assert select_reasoning_effort("Find stress windows and pull entity series for pv_1") == "medium"

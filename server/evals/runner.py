@@ -31,6 +31,12 @@ SERVER_DIR = Path(__file__).resolve().parents[1]
 if str(SERVER_DIR) not in sys.path:
     sys.path.insert(0, str(SERVER_DIR))
 
+from lib.ai.context_budget import (
+    SET_REASONING_EFFORT_DECL,
+    compact_conversation_history,
+    select_reasoning_effort,
+    select_tools_for_prompt,
+)
 from lib.ai.tools import execute_tool
 from lib.bulk_catalog import BulkCatalogManager
 from lib.tools import ToolContext, ToolRegistry, ToolTelemetry, UNIFIED_TOOLS
@@ -167,6 +173,7 @@ class EvalEnvironment:
         self.telemetry = ToolTelemetry()
         self.bus_events: list[tuple[str, dict[str, Any]]] = []
         self.call_results: list[dict[str, Any]] = []
+        self.compare_active: bool = False
         self._register_demo_extension_tool()
 
     def _register_demo_extension_tool(self) -> None:
@@ -197,9 +204,12 @@ class EvalEnvironment:
     def reset_trace(self) -> None:
         self.bus_events.clear()
         self.call_results.clear()
+        self.compare_active = False
 
     def inject_bus(self, channel: str, payload: dict[str, Any]) -> dict[str, Any]:
         self.bus_events.append((channel, payload))
+        if payload.get("type") == "configure-compare":
+            self.compare_active = payload.get("active", True) is not False
         return {"ok": True}
 
     def invoke(self, tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
@@ -216,6 +226,7 @@ class EvalEnvironment:
                     db=self.db,
                     registry=None,
                     inject_bus=self.inject_bus,
+                    compare_active=self.compare_active,
                 )
                 raw = UNIFIED_TOOLS.dispatch(tool_name, arguments, ctx, surface="eval")
             else:
@@ -314,6 +325,7 @@ class OpenAICompatibleDriver:
         max_turns: int = 6,
         timeout_seconds: float = 120.0,
         no_think: bool = False,
+        reasoning_mode: str = "on",
         verbose: bool = False,
     ) -> None:
         self.base_url = base_url.rstrip("/")
@@ -321,19 +333,26 @@ class OpenAICompatibleDriver:
         self.api_key = api_key
         self.max_turns = max_turns
         self.timeout_seconds = timeout_seconds
-        self.no_think = no_think
+        self.reasoning_mode = "none" if no_think else reasoning_mode
         self.verbose = verbose
         self.prompt_tokens = 0
         self.completion_tokens = 0
 
-    def _chat(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> dict[str, Any]:
+    def _chat(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        *,
+        effort: str | None = None,
+    ) -> dict[str, Any]:
         req_payload: dict[str, Any] = {
             "model": self.model,
             "messages": messages,
             "tools": tools,
             "temperature": 0.0,
         }
-        if self.no_think:
+        if effort == "none":
+            req_payload["reasoning_effort"] = "none"
             req_payload["think"] = False
         body = json.dumps(req_payload).encode("utf-8")
         req = urllib.request.Request(
@@ -349,7 +368,16 @@ class OpenAICompatibleDriver:
             return json.loads(resp.read().decode("utf-8"))
 
     def run_task(self, task: dict[str, Any], env: EvalEnvironment) -> None:
-        tools = UNIFIED_TOOLS.to_openai_declarations(include_extensions=True)
+        prompt_text = str(task.get("prompt") or "")
+        tools = select_tools_for_prompt(prompt_text, UNIFIED_TOOLS, include_extensions=True)
+        if self.reasoning_mode == "auto":
+            current_effort: str | None = select_reasoning_effort(prompt_text)
+            if current_effort == "none":
+                tools = [*tools, SET_REASONING_EFFORT_DECL]
+        elif self.reasoning_mode == "none":
+            current_effort = "none"
+        else:
+            current_effort = None
         known_names = {t["function"]["name"] for t in tools}
         messages: list[dict[str, Any]] = [
             {
@@ -362,14 +390,14 @@ class OpenAICompatibleDriver:
                     "separate strings (e.g. project='eval_proj', scenario='high_re'). Use "
                     "sparse-patch `update_map_view` to combine camera, basemap, basemap feature, "
                     "and layer updates into one call. Do not stop until every part of the prompt "
-                    "has been executed."
+                    "has been executed, then keep your final reply to 1 short sentence."
                 ),
             },
-            {"role": "user", "content": str(task.get("prompt") or "")},
+            {"role": "user", "content": prompt_text},
         ]
         nudged = False
         for turn in range(self.max_turns):
-            data = self._chat(messages, tools)
+            data = self._chat(compact_conversation_history(messages), tools, effort=current_effort)
             usage = data.get("usage") or {}
             self.prompt_tokens += int(usage.get("prompt_tokens") or 0)
             self.completion_tokens += int(usage.get("completion_tokens") or 0)
@@ -379,13 +407,16 @@ class OpenAICompatibleDriver:
                 tool_calls = _extract_fallback_tool_calls(msg["content"], known_names)
             if self.verbose:
                 print(
-                    f"    [turn {turn}] calls={[tc.get('function', {}).get('name') for tc in tool_calls]} "
+                    f"    [turn {turn} effort={current_effort or 'on'}] "
+                    f"calls={[tc.get('function', {}).get('name') for tc in tool_calls]} "
                     f"text={str(msg.get('content') or '')[:140]!r}"
                 )
             messages.append(msg)
             if not tool_calls:
                 if not nudged and len(env.call_results) == 0:
                     nudged = True
+                    if self.reasoning_mode == "auto" and current_effort == "none":
+                        current_effort = "medium"
                     messages.append({
                         "role": "user",
                         "content": "Execute the required tool calls now using the tool calling interface.",
@@ -403,9 +434,20 @@ class OpenAICompatibleDriver:
                         parsed_args = {}
                 else:
                     parsed_args = dict(raw_args)
+                if tname == "set_reasoning_effort":
+                    lvl = str(parsed_args.get("level") or "medium").strip().lower()
+                    current_effort = "none" if lvl == "none" else lvl
+                    messages.append({
+                        "role": "tool",
+                        "tool_call_id": tc.get("id") or tname,
+                        "content": json.dumps({"status": "ok", "reasoning_effort": current_effort}),
+                    })
+                    continue
                 rec = env.invoke(tname, parsed_args)
                 if self.verbose:
                     print(f"      -> {tname}({parsed_args}) => ok={rec['ok']}")
+                if not rec["ok"] and self.reasoning_mode == "auto" and current_effort == "none":
+                    current_effort = "medium"
                 messages.append({
                     "role": "tool",
                     "tool_call_id": tc.get("id") or tname,
@@ -640,9 +682,16 @@ def main() -> int:
     parser.add_argument("--base-url", type=str, default="http://localhost:11434/v1", help="OpenAI-compatible base URL")
     parser.add_argument("--api-key", type=str, default="ollama", help="API key for live endpoint")
     parser.add_argument("--max-turns", type=int, default=6, help="Max LLM turns per task")
-    parser.add_argument("--no-think", action="store_true", help="Disable thinking mode (Ollama think=false)")
+    parser.add_argument("--no-think", action="store_true", help="Alias for --reasoning none")
+    parser.add_argument(
+        "--reasoning",
+        choices=["on", "none", "auto"],
+        default="on",
+        help="Reasoning mode: on (always think), none (fast), auto (intent router + error escalation)",
+    )
     parser.add_argument("--verbose", action="store_true", help="Print per-turn tool-call traces")
     args = parser.parse_args()
+    reasoning_mode = "none" if args.no_think else args.reasoning
 
     if args.models:
         model_list = [m.strip() for m in args.models.split(",") if m.strip()]
@@ -654,7 +703,7 @@ def main() -> int:
                 model=m,
                 api_key=args.api_key,
                 max_turns=args.max_turns,
-                no_think=args.no_think,
+                reasoning_mode=reasoning_mode,
                 verbose=args.verbose,
             )
             t0 = time.perf_counter()
@@ -697,7 +746,7 @@ def main() -> int:
             model=args.model,
             api_key=args.api_key,
             max_turns=args.max_turns,
-            no_think=args.no_think,
+            reasoning_mode=reasoning_mode,
             verbose=args.verbose,
         )
 

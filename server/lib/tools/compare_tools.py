@@ -53,7 +53,7 @@ def hydrate_compare_tiles_from_perspectives(
 
     resolved_tiles: list[dict[str, Any]] = []
     for idx, raw in enumerate(tiles):
-        t = dict(raw)
+        t = {"tile_id": raw} if isinstance(raw, str) else (dict(raw) if isinstance(raw, dict) else {})
         pid = t.pop("perspective_id", None)
         if pid is None:
             pid = t.get("sourcePerspectiveId")
@@ -83,6 +83,11 @@ def hydrate_compare_tiles_from_perspectives(
                 if isinstance(local_style, dict) and local_style and "layerStyles" not in t:
                     t["layerStyles"] = local_style
                 t["sourcePerspectiveId"] = int(pid)
+        if not t.get("slot_id") and t.get("project") and t.get("scenario"):
+            p_inline, s_inline = _split_project_scenario(t.get("project"), t.get("scenario"))
+            if p_inline and s_inline:
+                t["slot_id"] = _ensure_slot(p_inline, s_inline, label=t.get("title") or s_inline)
+                t.setdefault("title", s_inline)
         if isinstance(t.get("hiddenBasemapFeatures"), list):
             t["hiddenBasemapFeatures"] = normalize_basemap_features(t["hiddenBasemapFeatures"])
         t.setdefault("tile_id", f"tile-{idx + 1}")
@@ -218,6 +223,71 @@ def _exec_get_comparison_delta(args: dict[str, Any], ctx: dict[str, Any]) -> str
     )
 
 
+def _compact_entity_series(res: dict[str, Any], *, max_samples: int = 8) -> dict[str, Any]:
+    """Summarize hourly entity series for LLM context (~900 B instead of ~50 KB)."""
+    aligned_axis = res.get("aligned_axis") or []
+    n_pts = len(aligned_axis)
+    step = max(1, n_pts // max_samples) if n_pts else 1
+    sample_idx = list(range(0, n_pts, step))[:max_samples]
+    if n_pts and sample_idx[-1] != n_pts - 1:
+        sample_idx.append(n_pts - 1)
+
+    compact_series: list[dict[str, Any]] = []
+    for s in res.get("series") or []:
+        vals = [v for v in (s.get("values") or []) if v is not None]
+        raw_vals = s.get("values") or []
+        labels = s.get("aligned_labels") or aligned_axis
+        if vals:
+            max_v = max(vals)
+            min_v = min(vals)
+            max_i = next((i for i, v in enumerate(raw_vals) if v == max_v), 0)
+            min_i = next((i for i, v in enumerate(raw_vals) if v == min_v), 0)
+            stats = {
+                "count": len(vals),
+                "min": round(float(min_v), 3),
+                "max": round(float(max_v), 3),
+                "mean": round(float(sum(vals) / len(vals)), 3),
+                "sum": round(float(sum(vals)), 2),
+                "peak_ts": labels[max_i] if max_i < len(labels) else None,
+                "min_ts": labels[min_i] if min_i < len(labels) else None,
+            }
+        else:
+            stats = {"count": 0}
+        samples = [
+            [labels[i] if i < len(labels) else i, round(float(raw_vals[i]), 3) if raw_vals[i] is not None else None]
+            for i in sample_idx
+            if i < len(raw_vals)
+        ]
+        compact_series.append({
+            "slot_id": s.get("slot_id"),
+            "label": s.get("label"),
+            "stats": stats,
+            "sample": samples,
+        })
+
+    compact_residuals: list[dict[str, Any]] = []
+    for r in res.get("residuals") or []:
+        dvals = [v for v in (r.get("values") or []) if v is not None]
+        if dvals:
+            compact_residuals.append({
+                "slot_id": r.get("slot_id"),
+                "min_delta": round(float(min(dvals)), 3),
+                "max_delta": round(float(max(dvals)), 3),
+                "mean_delta": round(float(sum(dvals) / len(dvals)), 3),
+                "max_abs_delta": round(float(max(abs(v) for v in dvals)), 3),
+            })
+
+    return {
+        "entity_id": res.get("entity_id"),
+        "table_name": res.get("table_name"),
+        "alignment": res.get("alignment"),
+        "aligned_axis": [aligned_axis[0], aligned_axis[-1]] if n_pts >= 2 else aligned_axis,
+        "total_points": n_pts,
+        "series": compact_series,
+        "residuals": compact_residuals,
+    }
+
+
 def _exec_get_comparison_entity_series(args: dict[str, Any], ctx: dict[str, Any]) -> str:
     engine = ctx["duckdb_engine"]
     slices = _parse_slices(args.get("slices") or [])
@@ -236,6 +306,8 @@ def _exec_get_comparison_entity_series(args: dict[str, Any], ctx: dict[str, Any]
             alignment=str(args.get("alignment") or "sun_sat_window"),
             baseline_slot_id=args.get("baseline_slot_id"),
         )
+        if not args.get("include_full_series"):
+            res = _compact_entity_series(res)
         return json.dumps(res, default=str)
     except (KeyError, ValueError) as exc:
         return json.dumps({"error": str(exc)})
@@ -391,13 +463,12 @@ def register_compare_tools(registry) -> None:
 
     registry.register(ToolSpec(
         name="configure_compare_tiles",
-        category="compare",
+        category="compare_layout",
         description=(
-            "Open and configure the Cross-Scenario Comparison / Multi-Tile workspace live. "
-            "A saved Perspective is equivalent to a styled tile: pass `perspective_id` on "
-            "any tile entry to hydrate its scenario, camera, basemap, hiddenBasemapFeatures, "
-            "and layerStyles automatically. Use `tile_id` on set_basemap / pan_map / "
-            "set_layer_options / set_layer_visibility to tweak any live tile in-place."
+            "Open or configure the Cross-Scenario Comparison / Multi-Tile workspace live. "
+            "Pass `slots` (list of `{project, scenario}`) and optional `tiles` "
+            "(each with `tile_id`, `slot_id`, or `perspective_id` to hydrate from a saved "
+            "Perspective). Use `update_map_view(tile_id=...)` to tweak any live tile in-place."
         ),
         parameters={
             "type": "object",

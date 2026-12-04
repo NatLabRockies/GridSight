@@ -201,12 +201,19 @@ def _exec_update_map_view(args: dict[str, Any], ctx: dict[str, Any]) -> str:
         if layer_style_patches:
             bus_payload["layerStylePatches"] = layer_style_patches
         inject_bus("mcp", bus_payload)
-        return json.dumps({
+        resp: dict[str, Any] = {
             "status": "ok",
             "target": f"tile:{tile_id}",
             "tile_id": tile_id,
             "applied": applied,
-        })
+        }
+        if ctx.get("compare_active") is False:
+            resp["compare_active"] = False
+            resp["warning"] = (
+                "Compare workspace is not open yet. If the user asked to open a "
+                "multi-tile comparison, call `configure_compare_tiles` now."
+            )
+        return json.dumps(resp)
 
     # Single-scenario main map target
     if camera is not None:

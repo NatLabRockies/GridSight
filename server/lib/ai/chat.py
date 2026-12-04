@@ -663,6 +663,26 @@ async def chat_stream(
         else (AUTONOMOUS_MAX_TOOL_ROUNDS if autonomous else MAX_TOOL_ROUNDS)
     )
 
+    from lib.ai.context_budget import (
+        SET_REASONING_EFFORT_DECL,
+        compact_conversation_history,
+        select_reasoning_effort,
+    )
+
+    auto_reasoning = (reasoning_effort == "auto")
+    if auto_reasoning:
+        active_effort: str | None = select_reasoning_effort(message)
+        active_think = active_effort != "none"
+        chat_tools = (
+            [*TOOL_DEFINITIONS, SET_REASONING_EFFORT_DECL]
+            if active_effort == "none"
+            else TOOL_DEFINITIONS
+        )
+    else:
+        active_effort = reasoning_effort
+        active_think = think
+        chat_tools = TOOL_DEFINITIONS
+
     try:
         for _round in range(round_budget):
             if cancel_event.is_set():
@@ -670,10 +690,11 @@ async def chat_stream(
                 break
 
             try:
+                pruned_messages = compact_conversation_history(messages)
                 result_msg = await llm_chat(
-                    provider, model, messages, TOOL_DEFINITIONS,
+                    provider, model, pruned_messages, chat_tools,
                     timeout=LLM_TIMEOUT, cancel_event=cancel_event,
-                    think=think, reasoning_effort=reasoning_effort,
+                    think=active_think, reasoning_effort=active_effort,
                 )
                 content = result_msg["content"] or ""
                 thinking = result_msg.get("thinking") or ""
@@ -731,11 +752,26 @@ async def chat_stream(
 
                 yield _sse({"type": "tool_call", "name": name, "arguments": args})
 
-                result = execute_tool(
-                    name, args, duckdb_engine, registry,
-                    lineage_manager=lineage_manager, chat_context=chat_ctx,
-                    db=db,
-                )
+                if name == "set_reasoning_effort":
+                    lvl = str(args.get("level") or "medium").strip().lower()
+                    if lvl not in ("none", "low", "medium", "high"):
+                        lvl = "medium"
+                    active_effort = lvl
+                    active_think = lvl != "none"
+                    result = json.dumps({"status": "ok", "reasoning_effort": active_effort})
+                else:
+                    result = execute_tool(
+                        name, args, duckdb_engine, registry,
+                        lineage_manager=lineage_manager, chat_context=chat_ctx,
+                        db=db,
+                    )
+                    if auto_reasoning and active_effort == "none":
+                        try:
+                            if isinstance(json.loads(result), dict) and json.loads(result).get("error"):
+                                active_effort = "medium"
+                                active_think = True
+                        except Exception:
+                            pass
                 yield _sse({"type": "tool_result", "name": name, "result": result})
 
                 if live_visible is not None and to_canonical(name) == "set_layer_visibility":

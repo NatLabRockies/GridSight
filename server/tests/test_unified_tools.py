@@ -39,7 +39,8 @@ def test_unified_compare_tools_registered_in_ai_catalog():
 
     by_cat = UNIFIED_TOOLS.catalog_by_category()
     assert "compare" in by_cat
-    assert len(by_cat["compare"]) >= 5
+    assert "compare_layout" in by_cat
+    assert len(by_cat["compare"]) + len(by_cat["compare_layout"]) >= 5
 
 
 def test_tile_routing_normalizers_and_payloads():
