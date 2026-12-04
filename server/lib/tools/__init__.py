@@ -399,8 +399,10 @@ class ToolRegistry:
 UNIFIED_TOOLS = ToolRegistry()
 
 from lib.tools.compare_tools import register_compare_tools  # noqa: E402
+from lib.tools.map_tools import register_map_tools  # noqa: E402
 
 register_compare_tools(UNIFIED_TOOLS)
+register_map_tools(UNIFIED_TOOLS)
 
 __all__ = [
     "EXTENSION_TOOL_PREFIX",

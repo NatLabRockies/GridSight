@@ -1232,6 +1232,55 @@ def set_scenario(project: str, scenario: str) -> str:
 
 
 @mcp.tool()
+def update_map_view(
+    tile_id: str | None = None,
+    camera: dict[str, Any] | None = None,
+    basemap: str | None = None,
+    hidden_basemap_features: list[str] | None = None,
+    visible_basemap_features: list[str] | None = None,
+    layers: dict[str, dict[str, Any]] | None = None,
+) -> dict:
+    """Sparse merge-patch for the main map view or a specific live Compare tile.
+
+    Omitted fields are left untouched (like JS `{ ...current, ...patch }`).
+    Replaces chained pan_map + set_basemap + set_layer_visibility + set_layer_options
+    calls with one atomic update.
+
+    Args:
+        tile_id: Optional Compare tile_id (e.g. 'tile-2'). Omit for the main map.
+        camera: Optional dict with latitude, longitude, and optional zoom/bearing/pitch.
+        basemap: Optional basemap ID ('dark-matter', 'positron', 'voyager', 'satellite').
+        hidden_basemap_features: Optional declarative list of basemap categories to hide
+            (roads_major, roads_minor, water, waterways, labels; aliases 'streets'/'highways').
+        visible_basemap_features: Inverse of hidden_basemap_features (show only listed).
+        layers: Optional sparse map of layer key ('generators', 'transmission', or numeric ID)
+            to partial options (e.g. {'generators': {'visible': True, 'radiusScale': 1.8}}).
+    """
+    from lib.tools import UNIFIED_TOOLS
+
+    args: dict[str, Any] = {}
+    if tile_id is not None:
+        args["tile_id"] = tile_id
+    if camera is not None:
+        args["camera"] = camera
+    if basemap is not None:
+        args["basemap"] = basemap
+    if hidden_basemap_features is not None:
+        args["hidden_basemap_features"] = hidden_basemap_features
+    if visible_basemap_features is not None:
+        args["visible_basemap_features"] = visible_basemap_features
+    if layers is not None:
+        args["layers"] = layers
+    raw = UNIFIED_TOOLS.dispatch(
+        "update_map_view",
+        args,
+        {"inject_bus": lambda ch, payload: _inject(ch, payload)},
+        surface="mcp",
+    )
+    return json.loads(raw)
+
+
+@mcp.tool()
 def pan_map(
     latitude: float,
     longitude: float,

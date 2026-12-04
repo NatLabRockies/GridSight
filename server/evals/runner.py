@@ -19,6 +19,8 @@ import tempfile
 import threading
 import time
 from typing import Any, Protocol
+import urllib.error
+import urllib.request
 
 import duckdb
 import pyarrow as pa
@@ -248,12 +250,102 @@ class GoldenTrajectoryDriver:
             env.invoke(step["tool"], step.get("arguments") or {})
 
 
+class OpenAICompatibleDriver:
+    """Live LLM eval driver for Ollama (e.g. gemma4:e2b), Hermes, or Gemini OpenAI-compat."""
+
+    def __init__(
+        self,
+        *,
+        base_url: str = "http://localhost:11434/v1",
+        model: str = "gemma4:e2b",
+        api_key: str = "ollama",
+        max_turns: int = 6,
+        timeout_seconds: float = 120.0,
+    ) -> None:
+        self.base_url = base_url.rstrip("/")
+        self.model = model
+        self.api_key = api_key
+        self.max_turns = max_turns
+        self.timeout_seconds = timeout_seconds
+        self.prompt_tokens = 0
+        self.completion_tokens = 0
+
+    def _chat(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> dict[str, Any]:
+        body = json.dumps({
+            "model": self.model,
+            "messages": messages,
+            "tools": tools,
+            "temperature": 0.0,
+        }).encode("utf-8")
+        req = urllib.request.Request(
+            f"{self.base_url}/chat/completions",
+            data=body,
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {self.api_key}",
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=self.timeout_seconds) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+
+    def run_task(self, task: dict[str, Any], env: EvalEnvironment) -> None:
+        tools = UNIFIED_TOOLS.to_openai_declarations(include_extensions=True)
+        messages: list[dict[str, Any]] = [
+            {
+                "role": "system",
+                "content": (
+                    "You are GridSight's assistant. Accomplish the user's request by calling "
+                    "the provided tools directly and concisely. Use sparse-patch `update_map_view` "
+                    "to combine camera, basemap, basemap feature, and layer updates into one call "
+                    "whenever possible."
+                ),
+            },
+            {"role": "user", "content": str(task.get("prompt") or "")},
+        ]
+        for _turn in range(self.max_turns):
+            data = self._chat(messages, tools)
+            usage = data.get("usage") or {}
+            self.prompt_tokens += int(usage.get("prompt_tokens") or 0)
+            self.completion_tokens += int(usage.get("completion_tokens") or 0)
+            msg = ((data.get("choices") or [{}])[0]).get("message") or {}
+            tool_calls = msg.get("tool_calls") or []
+            messages.append(msg)
+            if not tool_calls:
+                break
+            for tc in tool_calls:
+                fn = tc.get("function") or {}
+                tname = str(fn.get("name") or "")
+                raw_args = fn.get("arguments") or "{}"
+                if isinstance(raw_args, str):
+                    try:
+                        parsed_args = json.loads(raw_args)
+                    except Exception:
+                        parsed_args = {}
+                else:
+                    parsed_args = dict(raw_args)
+                rec = env.invoke(tname, parsed_args)
+                messages.append({
+                    "role": "tool",
+                    "tool_call_id": tc.get("id") or tname,
+                    "content": json.dumps(rec["result"], default=str),
+                })
+
+
 def _merged_tile_patches(bus_events: list[tuple[str, dict[str, Any]]]) -> dict[str, dict[str, Any]]:
     merged: dict[str, dict[str, Any]] = {}
     for _ch, payload in bus_events:
         if payload.get("type") == "patch-compare-tile":
             tid = str(payload.get("tileId") or "")
-            merged.setdefault(tid, {}).update(payload.get("patch") or {})
+            slot = merged.setdefault(tid, {})
+            slot.update(payload.get("patch") or {})
+            if isinstance(payload.get("layerStylePatches"), dict):
+                ls = slot.setdefault("_layerStyles", {})
+                for lk, style_obj in payload["layerStylePatches"].items():
+                    ls.setdefault(lk, {}).update(style_obj or {})
+            if isinstance(payload.get("layerStylePatch"), dict):
+                lk = str(payload.get("layerKey") or "GeneratorLayer")
+                slot.setdefault("_layerStyles", {}).setdefault(lk, {}).update(payload["layerStylePatch"])
     return merged
 
 
@@ -298,6 +390,15 @@ def _grade_task(task: dict[str, Any], env: EvalEnvironment) -> list[str]:
                 lon = (actual.get("camera") or {}).get("longitude")
                 if lon is None or abs(float(lon) - float(v)) > 0.05:
                     failures.append(f"Tile {tid} camera.longitude={lon!r} != ~{v}")
+            elif k == "layer_style_equals":
+                actual_styles = actual.get("_layerStyles") or {}
+                for lk, exp_style in (v or {}).items():
+                    got_style = actual_styles.get(lk) or {}
+                    for sk, sv in (exp_style or {}).items():
+                        if got_style.get(sk) != sv:
+                            failures.append(
+                                f"Tile {tid} layerStyles[{lk!r}][{sk!r}]={got_style.get(sk)!r} != {sv!r}"
+                            )
             elif actual.get(k) != v:
                 failures.append(f"Tile {tid} patch[{k!r}]={actual.get(k)!r} != {v!r}")
 
@@ -404,16 +505,42 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Run GridSight tool-call evaluation suite.")
     parser.add_argument("--tasks", type=Path, default=DEFAULT_TASKS_PATH)
     parser.add_argument("--json", action="store_true", help="Emit machine-readable JSON report")
+    parser.add_argument("--model", type=str, default=None, help="Run live OpenAI-compatible model (e.g. gemma4:e2b)")
+    parser.add_argument("--base-url", type=str, default="http://localhost:11434/v1", help="OpenAI-compatible base URL")
+    parser.add_argument("--api-key", type=str, default="ollama", help="API key for live endpoint")
+    parser.add_argument("--max-turns", type=int, default=6, help="Max LLM turns per task")
     args = parser.parse_args()
 
-    report = run_eval_suite(tasks_path=args.tasks)
+    driver: AgentDriver | None = None
+    if args.model:
+        driver = OpenAICompatibleDriver(
+            base_url=args.base_url,
+            model=args.model,
+            api_key=args.api_key,
+            max_turns=args.max_turns,
+        )
+
+    report = run_eval_suite(tasks_path=args.tasks, driver=driver)
     if args.json:
-        print(json.dumps(asdict(report), indent=2))
+        payload = asdict(report)
+        if isinstance(driver, OpenAICompatibleDriver):
+            payload["model"] = driver.model
+            payload["tokens"] = {
+                "prompt_tokens": driver.prompt_tokens,
+                "completion_tokens": driver.completion_tokens,
+            }
+        print(json.dumps(payload, indent=2))
     else:
+        label = f"model={driver.model}" if isinstance(driver, OpenAICompatibleDriver) else "golden"
+        tok_str = (
+            f", tokens={driver.prompt_tokens}in/{driver.completion_tokens}out"
+            if isinstance(driver, OpenAICompatibleDriver)
+            else ""
+        )
         print(
-            f"GridSight Tool Eval: {report.tasks_passed}/{report.tasks_total} passed "
+            f"GridSight Tool Eval [{label}]: {report.tasks_passed}/{report.tasks_total} passed "
             f"(pass_rate={report.pass_rate:.0%}, avg_efficiency={report.avg_efficiency_ratio:.2f}x, "
-            f"p50={report.telemetry['p50_ms']:.2f}ms, p95={report.telemetry['p95_ms']:.2f}ms)"
+            f"p50={report.telemetry['p50_ms']:.2f}ms, p95={report.telemetry['p95_ms']:.2f}ms{tok_str})"
         )
         for r in report.results:
             mark = "PASS" if r.passed else "FAIL"

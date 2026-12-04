@@ -12,10 +12,11 @@ tasks:
   - id: compare_two_scenarios_and_style_tile
     category: compare_ui
     prompt: >-
-      Open a 2-tile comparison of eval_proj/base vs eval_proj/high_re,
-      hide streets on the right tile (tile-2) with a dark-matter basemap,
-      and pan tile-2 to Los Angeles (34.05, -118.24, zoom 9).
-    optimal_calls: 3
+      Open a 2-tile comparison of eval_proj/base vs eval_proj/high_re (tile-1
+      and tile-2), then in ONE sparse-patch call update tile-2 to use a
+      dark-matter basemap, hide streets, pan to Los Angeles (34.05, -118.24,
+      zoom 9), scale generators to radiusScale 1.8, and hide transmission.
+    optimal_calls: 2
     golden_calls:
       - tool: configure_compare_tiles
         arguments:
@@ -36,17 +37,21 @@ tasks:
               slot_id: high_re
               title: High Renewables
           baseline_slot_id: base
-      - tool: set_basemap
+      - tool: update_map_view
         arguments:
+          tile_id: tile-2
           basemap: dark-matter
-          hidden_features: ["streets"]
-          tile_id: tile-2
-      - tool: pan_map
-        arguments:
-          latitude: 34.05
-          longitude: -118.24
-          zoom: 9
-          tile_id: tile-2
+          hidden_basemap_features: ["streets"]
+          camera:
+            latitude: 34.05
+            longitude: -118.24
+            zoom: 9
+          layers:
+            generators:
+              visible: true
+              radiusScale: 1.8
+            transmission:
+              visible: false
     assertions:
       max_errors: 0
       compare_active: true
@@ -58,6 +63,11 @@ tasks:
           cameraLink: independent
           camera_lat_approx: 34.05
           camera_lon_approx: -118.24
+          showGenerators: true
+          showTransmission: false
+          layer_style_equals:
+            GeneratorLayer:
+              radiusScale: 1.8
 
   - id: stress_window_and_entity_drilldown
     category: compare_analytics
@@ -160,17 +170,17 @@ tasks:
   - id: basemap_detail_tile_routing_resilience
     category: resilience
     prompt: >-
-      Verify that set_basemap_detail with an invalid category fails cleanly
-      without mutating state, and a valid call updates tile-1 cleanly.
+      Verify that update_map_view rejects an invalid basemap feature without
+      mutating state, and a valid sparse patch hides streets and labels on tile-1.
     optimal_calls: 2
     golden_calls:
-      - tool: set_basemap_detail
+      - tool: update_map_view
         arguments:
-          hidden: ["not_a_category"]
+          hidden_basemap_features: ["not_a_category"]
           tile_id: tile-1
-      - tool: set_basemap_detail
+      - tool: update_map_view
         arguments:
-          hidden: ["roads_minor", "labels"]
+          hidden_basemap_features: ["streets", "labels"]
           tile_id: tile-1
     assertions:
       max_errors: 1

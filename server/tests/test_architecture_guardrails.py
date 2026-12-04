@@ -141,4 +141,4 @@ def test_deterministic_tool_eval_suite_passes():
         (r.task_id, r.failures) for r in report.results if not r.passed
     ]
     assert report.avg_efficiency_ratio == 1.0
-    assert report.telemetry["total_calls"] >= 10
+    assert report.telemetry["total_calls"] >= 9

@@ -678,8 +678,17 @@ export default function CompareWorkspace({
           let next = { ...t, ...(payload.patch || {}) };
           if (payload.layerStylePatch && typeof payload.layerStylePatch === "object") {
             const lk = String(payload.layerKey || "GeneratorLayer");
-            const curStyles = { ...(t.layerStyles || {}) };
+            const curStyles = { ...(next.layerStyles || t.layerStyles || {}) };
             curStyles[lk] = { ...(curStyles[lk] || {}), ...payload.layerStylePatch };
+            next.layerStyles = curStyles;
+          }
+          if (payload.layerStylePatches && typeof payload.layerStylePatches === "object") {
+            const curStyles = { ...(next.layerStyles || t.layerStyles || {}) };
+            for (const [lk, patchObj] of Object.entries(payload.layerStylePatches)) {
+              if (patchObj && typeof patchObj === "object") {
+                curStyles[lk] = { ...(curStyles[lk] || {}), ...patchObj };
+              }
+            }
             next.layerStyles = curStyles;
           }
           return normalizeTileConfig(next, next.slot_id);
