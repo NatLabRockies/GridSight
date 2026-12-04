@@ -1,0 +1,180 @@
+# GridSight Task-Based Tool Evaluation Suite
+#
+# Each task defines:
+#   - id, category, prompt: human/agent task description
+#   - optimal_calls: minimum expected tool calls for efficiency ratio grading
+#   - golden_calls: deterministic reference trajectory for offline CI verification
+#     (a live LLM AgentDriver ignores golden_calls and generates its own calls)
+#   - assertions: outcome-based checks evaluated against final bus state and
+#     tool responses (order-independent so alternative valid plans pass)
+
+tasks:
+  - id: compare_two_scenarios_and_style_tile
+    category: compare_ui
+    prompt: >-
+      Open a 2-tile comparison of eval_proj/base vs eval_proj/high_re,
+      hide streets on the right tile (tile-2) with a dark-matter basemap,
+      and pan tile-2 to Los Angeles (34.05, -118.24, zoom 9).
+    optimal_calls: 3
+    golden_calls:
+      - tool: configure_compare_tiles
+        arguments:
+          layout_mode: grid
+          grid_preset: split_v
+          slots:
+            - slot_id: base
+              project: eval_proj
+              scenario: base
+            - slot_id: high_re
+              project: eval_proj
+              scenario: high_re
+          tiles:
+            - tile_id: tile-1
+              slot_id: base
+              title: Base
+            - tile_id: tile-2
+              slot_id: high_re
+              title: High Renewables
+          baseline_slot_id: base
+      - tool: set_basemap
+        arguments:
+          basemap: dark-matter
+          hidden_features: ["streets"]
+          tile_id: tile-2
+      - tool: pan_map
+        arguments:
+          latitude: 34.05
+          longitude: -118.24
+          zoom: 9
+          tile_id: tile-2
+    assertions:
+      max_errors: 0
+      compare_active: true
+      compare_slot_count: 2
+      tile_patches:
+        tile-2:
+          baseLayer: dark-matter
+          hiddenBasemapFeatures: ["roads_minor"]
+          cameraLink: independent
+          camera_lat_approx: 34.05
+          camera_lon_approx: -118.24
+
+  - id: stress_window_and_entity_drilldown
+    category: compare_analytics
+    prompt: >-
+      Find the top stress windows in eval_proj/high_re and pull the aligned
+      generation time series for pv_1 across base and high_re.
+    optimal_calls: 2
+    golden_calls:
+      - tool: detect_stress_windows
+        arguments:
+          project: eval_proj
+          scenario: high_re
+          metric: peak_load
+          top_k: 2
+      - tool: get_comparison_entity_series
+        arguments:
+          slices:
+            - slot_id: base
+              project: eval_proj
+              scenario: base
+            - slot_id: high_re
+              project: eval_proj
+              scenario: high_re
+          entity_id: pv_1
+          layer_kind: generators
+          baseline_slot_id: base
+    assertions:
+      max_errors: 0
+      tool_results:
+        detect_stress_windows:
+          has_keys: ["windows"]
+          min_list_len:
+            windows: 1
+        get_comparison_entity_series:
+          has_keys: ["series", "aligned_axis"]
+          min_list_len:
+            series: 2
+
+  - id: scorecard_and_spatial_delta
+    category: compare_analytics
+    prompt: >-
+      Compute a cross-scenario KPI scorecard and top generator delta movers
+      between eval_proj/base and eval_proj/high_re.
+    optimal_calls: 2
+    golden_calls:
+      - tool: get_comparison_scorecard
+        arguments:
+          slices:
+            - slot_id: base
+              project: eval_proj
+              scenario: base
+            - slot_id: high_re
+              project: eval_proj
+              scenario: high_re
+          baseline_slot_id: base
+      - tool: get_comparison_delta
+        arguments:
+          baseline:
+            slot_id: base
+            project: eval_proj
+            scenario: base
+          target:
+            slot_id: high_re
+            project: eval_proj
+            scenario: high_re
+          layer_kind: generators
+          top_n: 5
+    assertions:
+      max_errors: 0
+      tool_results:
+        get_comparison_scorecard:
+          has_keys: ["metrics", "slots"]
+          min_list_len:
+            slots: 2
+        get_comparison_delta:
+          has_keys: ["summary", "top_movers", "total_entities"]
+          min_list_len:
+            top_movers: 1
+
+  - id: custom_extension_tool_isolation
+    category: extensions
+    prompt: >-
+      Invoke the custom extension tool ext__eval_ext__rank_feeders to score
+      feeders without exposing raw core SQLite DB sessions to the extension.
+    optimal_calls: 1
+    golden_calls:
+      - tool: ext__eval_ext__rank_feeders
+        arguments:
+          limit: 2
+    assertions:
+      max_errors: 0
+      tool_results:
+        ext__eval_ext__rank_feeders:
+          has_keys: ["feeders", "db_isolated"]
+          equals:
+            db_isolated: true
+          min_list_len:
+            feeders: 2
+
+  - id: basemap_detail_tile_routing_resilience
+    category: resilience
+    prompt: >-
+      Verify that set_basemap_detail with an invalid category fails cleanly
+      without mutating state, and a valid call updates tile-1 cleanly.
+    optimal_calls: 2
+    golden_calls:
+      - tool: set_basemap_detail
+        arguments:
+          hidden: ["not_a_category"]
+          tile_id: tile-1
+      - tool: set_basemap_detail
+        arguments:
+          hidden: ["roads_minor", "labels"]
+          tile_id: tile-1
+    assertions:
+      max_errors: 1
+      min_errors: 1
+      tile_patches:
+        tile-1:
+          hiddenBasemapFeatures: ["labels", "roads_minor"]

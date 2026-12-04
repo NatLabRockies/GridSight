@@ -184,13 +184,15 @@ def _exec_get_comparison_delta(args: dict[str, Any], ctx: dict[str, Any]) -> str
 def _exec_get_comparison_entity_series(args: dict[str, Any], ctx: dict[str, Any]) -> str:
     engine = ctx["duckdb_engine"]
     slices = _parse_slices(args.get("slices") or [])
+    layer_kind = str(args.get("layer_kind") or "generators").strip().lower()
+    default_table = "line_flow" if layer_kind in ("transmission", "branches", "lines") else "generation"
+    table_name = str(args.get("table_name") or args.get("metric") or default_table)
     res = compute_entity_series(
         engine.conn,
         engine._lock,
         slices,
         entity_id=str(args["entity_id"]),
-        layer_kind=str(args.get("layer_kind") or "generators"),
-        metric=args.get("metric"),
+        table_name=table_name,
         alignment=str(args.get("alignment") or "sun_sat_window"),
         baseline_slot_id=args.get("baseline_slot_id"),
     )

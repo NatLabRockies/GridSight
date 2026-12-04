@@ -1004,6 +1004,7 @@ def _exec_list_extension_tools(args: dict, registry: ExtensionRegistry) -> str:
 
 
 def _exec_call_extension_tool(args: dict, registry: ExtensionRegistry) -> str:
+    import time
     from gridsight.extensions import Capability
 
     ext_name = args["extension"]
@@ -1014,11 +1015,31 @@ def _exec_call_extension_tool(args: dict, registry: ExtensionRegistry) -> str:
     manifest = registry.get_manifest(ext_name)
     if not manifest or Capability.TOOLS not in manifest.capabilities:
         return json.dumps({"error": f"Extension '{ext_name}' does not declare Capability.TOOLS"})
+    t0 = time.perf_counter()
     try:
         result = ext.call_tool(tool_name, args.get("arguments") or {})
-        return json.dumps({"extension": ext_name, "tool": tool_name, "result": result}, default=str)
+        out = json.dumps({"extension": ext_name, "tool": tool_name, "result": result}, default=str)
+        UNIFIED_TOOLS.telemetry.record(
+            tool=f"ext__{ext_name}__{tool_name}",
+            surface="chat",
+            extension=ext_name,
+            duration_ms=(time.perf_counter() - t0) * 1000.0,
+            ok=True,
+            response_bytes=len(out.encode("utf-8")),
+        )
+        return out
     except Exception as e:
-        return json.dumps({"error": str(e)})
+        out = json.dumps({"error": str(e)})
+        UNIFIED_TOOLS.telemetry.record(
+            tool=f"ext__{ext_name}__{tool_name}",
+            surface="chat",
+            extension=ext_name,
+            duration_ms=(time.perf_counter() - t0) * 1000.0,
+            ok=False,
+            error_kind=type(e).__name__,
+            response_bytes=len(out.encode("utf-8")),
+        )
+        return out
 
 
 def _exec_refresh_extension(
