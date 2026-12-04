@@ -1248,18 +1248,8 @@ def pan_map(
             (switches that tile's cameraLink to 'independent').
     """
     if tile_id:
-        return _inject("mcp", {
-            "type": "patch-compare-tile",
-            "tileId": tile_id,
-            "patch": {
-                "cameraLink": "independent",
-                "camera": {
-                    "latitude": latitude,
-                    "longitude": longitude,
-                    "zoom": zoom,
-                },
-            },
-        })
+        from lib.tools.tile_routing import build_tile_pan_payload
+        return _inject("mcp", build_tile_pan_payload(tile_id, latitude, longitude, zoom))
     return _inject("viewport", {
         "latitude": latitude,
         "longitude": longitude,
@@ -1283,30 +1273,26 @@ def set_basemap(
             'positron' (light, minimal), 'voyager' (light with more detail),
             or 'satellite' (Esri aerial imagery).
         hidden_features: Optional list of vector basemap feature categories to
-            hide: any subset of ['streets', 'highways', 'water', 'waterways',
-            'labels']. Pass [] to show all features.
+            hide: any subset of ['roads_major', 'roads_minor', 'water',
+            'waterways', 'labels'] (aliases 'streets'/'highways' also accepted).
+            Pass [] to show all features.
         tile_id: Optional Compare tile_id to update in-place without affecting
             other tiles.
     """
-    valid = ("dark-matter", "positron", "voyager", "satellite")
-    if basemap is not None and basemap not in valid:
-        return f"Unknown basemap '{basemap}'. Valid options: {', '.join(valid)}."
+    from lib.tools.tile_routing import (
+        VALID_BASEMAPS,
+        build_tile_basemap_payload,
+        normalize_basemap_features,
+    )
+    if basemap is not None and basemap not in VALID_BASEMAPS:
+        return f"Unknown basemap '{basemap}'. Valid options: {', '.join(VALID_BASEMAPS)}."
     if tile_id:
-        patch: dict[str, Any] = {}
-        if basemap is not None:
-            patch["baseLayer"] = basemap
-        if hidden_features is not None:
-            patch["hiddenBasemapFeatures"] = list(hidden_features)
-        return _inject("mcp", {
-            "type": "patch-compare-tile",
-            "tileId": tile_id,
-            "patch": patch,
-        })
+        return _inject("mcp", build_tile_basemap_payload(tile_id, basemap, hidden_features))
     payload: dict[str, Any] = {"type": "set-basemap"}
     if basemap is not None:
         payload["basemap"] = basemap
     if hidden_features is not None:
-        payload["hiddenFeatures"] = list(hidden_features)
+        payload["hiddenFeatures"] = normalize_basemap_features(hidden_features)
     return _inject("mcp", payload)
 
 
@@ -1424,19 +1410,12 @@ def set_layer_visibility(
         tile_id:  Optional Compare tile_id to update in-place
     """
     if tile_id:
-        low = str(layer_id).lower()
-        patch: dict[str, Any] = {}
-        if "gen" in low:
-            patch["showGenerators"] = bool(visible)
-        elif "trans" in low or "tx" in low or "line" in low:
-            patch["showTransmission"] = bool(visible)
-        else:
+        from lib.tools.tile_routing import build_tile_layer_visibility_payload
+
+        payload = build_tile_layer_visibility_payload(tile_id, layer_id, visible)
+        if payload is None:
             return f"Unknown tile layer '{layer_id}'. Use 'generators' or 'transmission'."
-        return _inject("mcp", {
-            "type": "patch-compare-tile",
-            "tileId": tile_id,
-            "patch": patch,
-        })
+        return _inject("mcp", payload)
     # Use the merge-safe 'mcp' command, NOT the 'layers:visibility' sync
     # channel: that channel REPLACES the whole visibility map, so a
     # single-entry payload would hide every other layer.
@@ -1779,24 +1758,14 @@ def set_layer_options(
                      or staticLineColor), colorProperty (e.g. 'voltage_kv'),
                      categoryColors ({value: '#rrggbb'}), capacityWidthFactor.
     Check the result with capture_view()."""
-    opts = dict(options or {})
-    for k, v in list(opts.items()):
-        if isinstance(v, str) and k.endswith("Color") and v.startswith("#") and len(v) == 7:
-            opts[k] = [int(v[1:3], 16), int(v[3:5], 16), int(v[5:7], 16), 220]
+    from lib.tools.tile_routing import (
+        build_tile_layer_options_payload,
+        normalize_color_options,
+    )
+
     if tile_id:
-        low = str(layer_id).lower()
-        if low in ("gen", "generator", "generators", "generatorlayer"):
-            layer_key = "GeneratorLayer"
-        elif low in ("tx", "trans", "transmission", "transmissionlayer"):
-            layer_key = "TransmissionLayer"
-        else:
-            layer_key = str(layer_id)
-        return _inject("mcp", {
-            "type": "patch-compare-tile",
-            "tileId": tile_id,
-            "layerKey": layer_key,
-            "layerStylePatch": opts,
-        })
+        return _inject("mcp", build_tile_layer_options_payload(tile_id, layer_id, options))
+    opts = normalize_color_options(options)
     return _inject("mcp", {"type": "set-layer-geo-mapping", "layerId": layer_id, "style": opts})
 
 
@@ -2233,69 +2202,14 @@ def _hydrate_compare_tiles_from_perspectives(
     slots: list[dict] | None,
     tiles: list[dict] | None,
 ) -> tuple[list[dict], list[dict] | None]:
-    """Resolve any `perspective_id` entries on Compare tiles via GET /api/perspectives/{id}.
+    """Delegate Perspective -> Tile hydration to the unified `lib.tools.compare_tools` module."""
+    from lib.tools.compare_tools import hydrate_compare_tiles_from_perspectives
 
-    A Perspective is equivalent to a styled single-scenario tile: its scenario,
-    camera (`view`), basemap, `hiddenBasemapFeatures`, and `layers.localStyle`
-    hydrate the tile automatically while any explicit keys on the tile dict
-    override the Perspective's defaults.
-    """
-    resolved_slots = [dict(s) for s in (slots or [])]
-    if not tiles:
-        return resolved_slots, tiles
-
-    def _ensure_slot(project: str, scenario: str, label: str | None = None) -> str:
-        for s in resolved_slots:
-            if s.get("project") == project and s.get("scenario") == scenario:
-                return str(s["slot_id"])
-        sid = f"slot-{len(resolved_slots) + 1}"
-        resolved_slots.append({
-            "slot_id": sid,
-            "project": project,
-            "scenario": scenario,
-            "label": label or scenario,
-            "window_preset": "full",
-            "start_ts": None,
-            "end_ts": None,
-        })
-        return sid
-
-    resolved_tiles: list[dict] = []
-    for idx, raw in enumerate(tiles):
-        t = dict(raw)
-        pid = t.pop("perspective_id", None)
-        if pid is None:
-            pid = t.get("sourcePerspectiveId")
-        if pid is not None:
-            try:
-                persp = _api("GET", f"/api/perspectives/{int(pid)}")
-            except Exception:
-                persp = None
-            if isinstance(persp, dict):
-                vs = persp.get("view_state") or {}
-                scen = vs.get("scenario") or {}
-                proj = scen.get("project")
-                scen_name = scen.get("scenario")
-                if proj and scen_name and not t.get("slot_id"):
-                    t["slot_id"] = _ensure_slot(proj, scen_name)
-                t.setdefault("title", persp.get("name") or scen_name or f"Tile {idx + 1}")
-                t.setdefault("renderMode", "raw")
-                if vs.get("basemap") and not t.get("baseLayer"):
-                    t["baseLayer"] = vs["basemap"]
-                if isinstance(vs.get("hiddenBasemapFeatures"), list) and "hiddenBasemapFeatures" not in t:
-                    t["hiddenBasemapFeatures"] = vs["hiddenBasemapFeatures"]
-                p_cam = vs.get("view") or vs.get("camera")
-                if isinstance(p_cam, dict) and "camera" not in t:
-                    t["camera"] = p_cam
-                    t.setdefault("cameraLink", "independent")
-                local_style = (vs.get("layers") or {}).get("localStyle")
-                if isinstance(local_style, dict) and local_style and "layerStyles" not in t:
-                    t["layerStyles"] = local_style
-                t["sourcePerspectiveId"] = int(pid)
-        t.setdefault("tile_id", f"tile-{idx + 1}")
-        resolved_tiles.append(t)
-
-    return resolved_slots, resolved_tiles
+    return hydrate_compare_tiles_from_perspectives(
+        slots,
+        tiles,
+        lambda pid: _api("GET", f"/api/perspectives/{int(pid)}"),
+    )
 
 
 @mcp.tool()

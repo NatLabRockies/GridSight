@@ -104,6 +104,10 @@ TOOL_DEFINITIONS = [
                         "items": {"type": "string"},
                         "description": "Set to hide; everything else is shown.",
                     },
+                    "tile_id": {
+                        "type": "string",
+                        "description": "Optional Compare tile_id to update in-place.",
+                    },
                 },
             },
         },
@@ -1443,6 +1447,10 @@ TOOL_DEFINITIONS = [
                     "latitude": {"type": "number", "description": "Center latitude"},
                     "longitude": {"type": "number", "description": "Center longitude"},
                     "zoom": {"type": "number", "description": "Zoom level (0-20); ~5 for a state, ~10 for a city"},
+                    "tile_id": {
+                        "type": "string",
+                        "description": "Optional Compare tile_id to pan/zoom independently in-place.",
+                    },
                 },
                 "required": ["latitude", "longitude"],
             },
@@ -1453,12 +1461,8 @@ TOOL_DEFINITIONS = [
         "function": {
             "name": "set_basemap",
             "description": (
-                "Change the map's base layer (background tiles). Options: "
-                "'dark-matter' (dark, minimal — the default), 'positron' (light, minimal), "
-                "'voyager' (light with more labels/detail), 'satellite' (Esri aerial "
-                "imagery). Use 'satellite' when the user wants aerial/photographic context "
-                "(e.g. 'satellite view' or 'show the imagery'). Applies to the live map and "
-                "any synced displays."
+                "Change the map's base layer and/or vector basemap feature visibility. "
+                "Works on the main map or routed live to a Compare tile via `tile_id`."
             ),
             "parameters": {
                 "type": "object",
@@ -1468,8 +1472,16 @@ TOOL_DEFINITIONS = [
                         "enum": ["dark-matter", "positron", "voyager", "satellite"],
                         "description": "The base layer to switch to.",
                     },
+                    "hidden_features": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Optional basemap features to hide (roads_major, roads_minor/streets, water, waterways, labels).",
+                    },
+                    "tile_id": {
+                        "type": "string",
+                        "description": "Optional Compare tile_id to update in-place.",
+                    },
                 },
-                "required": ["basemap"],
             },
         },
     },
@@ -1597,4 +1609,10 @@ TOOL_DEFINITIONS = [
         },
     },
 ]
+
+# Append unified tools registered in server/lib/tools/ (e.g. Cross-Scenario
+# Comparison tools) so in-app AI chat and MCP share one canonical tool surface.
+from lib.tools import UNIFIED_TOOLS as _UNIFIED_TOOLS  # noqa: E402
+
+TOOL_DEFINITIONS.extend(_UNIFIED_TOOLS.to_openai_declarations())
 

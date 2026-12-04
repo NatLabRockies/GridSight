@@ -668,3 +668,43 @@ export function createGenericLayer(layerConfig, geoData, dataIndex, localStyle =
     ...filterProps,
   });
 }
+
+/**
+ * Named-options wrapper around `createGenericLayer` (replacing its 15 positional
+ * arguments for new callers while keeping existing call sites 100% compatible).
+ */
+export function createLayerFromOptions({
+  layerConfig,
+  geoData,
+  dataIndex = null,
+  localStyle = {},
+  timeseriesBuffer = null,
+  tsVersion = 0,
+  transitionDuration = 0,
+  onHover = null,
+  onClick = null,
+  timeseriesBuffers = {},
+  isAnimating = false,
+  useWorkerPrecompute = false,
+  onWorkerUpdate = null,
+  useGpuTimeseries = false,
+  staticVersion = 0,
+} = {}) {
+  return createGenericLayer(
+    layerConfig,
+    geoData,
+    dataIndex,
+    localStyle,
+    timeseriesBuffer,
+    tsVersion,
+    transitionDuration,
+    onHover,
+    onClick,
+    timeseriesBuffers,
+    isAnimating,
+    useWorkerPrecompute,
+    onWorkerUpdate,
+    useGpuTimeseries,
+    staticVersion,
+  );
+}

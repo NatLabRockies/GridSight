@@ -18,8 +18,9 @@ import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import StarIcon from "@mui/icons-material/Star";
 import SyncIcon from "@mui/icons-material/Sync";
 import TuneIcon from "@mui/icons-material/Tune";
-import { apiFetch } from "../../lib/apiFetch.js";
+import { fetchStressWindows, listBulkScenarios } from "../../lib/api/compare.js";
 import { basemapById, DEFAULT_BASEMAP_ID } from "../../lib/basemaps.js";
+import { layerKeyFor, useCompareDeltaEngine } from "../../hooks/useCompareDeltaEngine.js";
 import bus, { openSyncedTab } from "../../lib/stateBus.js";
 import {
   buildInsetExtentGeoJson,
@@ -294,12 +295,7 @@ export default function CompareWorkspace({
   const [scorecardOpen, setScorecardOpen] = useState(() => Boolean(initialConfig?.scorecardOpen));
   const [selectedEntity, setSelectedEntity] = useState(() => initialConfig?.selectedEntity || null);
   const [popoutEntityAnchor, setPopoutEntityAnchor] = useState("floating");
-  // Per-layer results keyed by `${slotId}::${layerKind}::${metric}`: { fc, loading, error }
-  const [layerResults, setLayerResults] = useState({});
-  const baseGeoRef = useRef(new Map());        // geoKey -> base FeatureCollection (geometry loaded once)
-  const frameCacheRef = useRef(new Map());     // frameKey -> valuesResp (0ms replay on loop/scrub)
   const [fitBoundsCmd, setFitBoundsCmd] = useState(null);
-  const didAutoFitRef = useRef(false);
   const lastTotalStepsRef = useRef(0);
   const lastAlignedLabelRef = useRef(null);
 
@@ -323,7 +319,7 @@ export default function CompareWorkspace({
   useEffect(() => {
     if (isPopout) return;
     let cancelled = false;
-    apiFetch("/api/bulk/scenarios", { name: "listBulkScenarios" })
+    listBulkScenarios()
       .then((res) => {
         if (cancelled) return;
         const list = res?.scenarios || [];
@@ -365,10 +361,7 @@ export default function CompareWorkspace({
     let cancelled = false;
     for (const pair of uniqueScenarioPairs) {
       if (stressWindowsMap[pair.key]) continue;
-      apiFetch(
-        `/api/compare/windows/${encodeURIComponent(pair.project)}/${encodeURIComponent(pair.scenario)}`,
-        { name: "detectStressWindows" },
-      )
+      fetchStressWindows(pair.project, pair.scenario)
         .then((res) => {
           if (!cancelled) {
             setStressWindowsMap((prev) => ({ ...prev, [pair.key]: res }));
@@ -740,8 +733,6 @@ export default function CompareWorkspace({
     });
   }, []);
 
-  const layerKeyFor = (slotId, layerKind, metric) => `${slotId}::${layerKind}::${metric}`;
-
   const useNativeForRaw = alignment !== "summary";
   const effectiveAgg = alignment === "summary" ? aggMode : "timestamp";
   const effectiveStep = alignment === "summary" ? 0 : stepIndex;
@@ -880,145 +871,19 @@ export default function CompareWorkspace({
     showTransmission,
   ]);
 
-  const prefetchInflightRef = useRef(new Set());
-  const fetchSignature = JSON.stringify({
+  const handleFirstBounds = useCallback((bounds) => {
+    setFitBoundsCmd({ bounds, seq: Date.now() });
+  }, []);
+
+  const { layerResults, anyLayerLoading, getPaneData, didAutoFitRef } = useCompareDeltaEngine({
     activeLayerReqs,
     alignment,
     effectiveAgg,
     effectiveStep,
+    playing,
+    totalSteps: lastTotalStepsRef.current || 168,
+    onFirstBounds: handleFirstBounds,
   });
-
-  // Fetch Delta / Period-Summary data keeping `baseFc` reference-stable so
-  // CompareMapPane's WeakMap geometry cache & deck.gl GPU transitions never
-  // re-tessellate GeoJSON across animation ticks.
-  useEffect(() => {
-    if (!activeLayerReqs.length) return;
-    const controller = new AbortController();
-
-    for (const req of activeLayerReqs) {
-      const geoKey = `${req.baseline.project}:${req.baseline.scenario}::${req.target.project}:${req.target.scenario}::${req.layerKind}`;
-      const baseFc = baseGeoRef.current.get(geoKey) || null;
-      const frameKey = `${req.baseline.slot_id}:${req.baseline.window_preset}::${req.target.slot_id}:${req.target.window_preset}::${req.layerKind}::${req.metric}::${alignment}::${effectiveAgg}::${effectiveStep}`;
-
-      // Fast path: 0ms replay from client frame cache when looping or scrubbing back
-      const cachedValues = baseFc ? frameCacheRef.current.get(frameKey) : null;
-      if (cachedValues) {
-        setLayerResults((prev) => ({
-          ...prev,
-          [req.key]: {
-            baseFc,
-            valuesMap: cachedValues.values || null,
-            summary: cachedValues.summary || baseFc.summary || null,
-            version: (prev[req.key]?.version || 0) + 1,
-            loading: false,
-            error: null,
-          },
-        }));
-        continue;
-      }
-
-      setLayerResults((prev) => ({
-        ...prev,
-        [req.key]: { ...(prev[req.key] || {}), loading: true, error: null },
-      }));
-
-      const includeGeometry = !baseFc;
-      apiFetch("/api/compare/delta", {
-        method: "POST",
-        name: req.layerKind === "transmission" ? "compareDeltaTx" : "compareDeltaGen",
-        signal: controller.signal,
-        body: {
-          baseline: req.baseline,
-          target: req.target,
-          layer_kind: req.layerKind,
-          metric: req.metric,
-          alignment,
-          agg_mode: effectiveAgg,
-          step_index: effectiveStep,
-          include_geometry: includeGeometry,
-        },
-      })
-        .then((resp) => {
-          if (controller.signal.aborted) return;
-          if (resp?.values_only && baseFc) {
-            if (frameCacheRef.current.size >= 240) {
-              const firstKey = frameCacheRef.current.keys().next().value;
-              frameCacheRef.current.delete(firstKey);
-            }
-            frameCacheRef.current.set(frameKey, resp);
-            setLayerResults((prev) => ({
-              ...prev,
-              [req.key]: {
-                baseFc,
-                valuesMap: resp.values || null,
-                summary: resp.summary || baseFc.summary || null,
-                version: (prev[req.key]?.version || 0) + 1,
-                loading: false,
-                error: null,
-              },
-            }));
-          } else {
-            baseGeoRef.current.set(geoKey, resp);
-            setLayerResults((prev) => ({
-              ...prev,
-              [req.key]: {
-                baseFc: resp,
-                valuesMap: null,
-                summary: resp?.summary || null,
-                version: (prev[req.key]?.version || 0) + 1,
-                loading: false,
-                error: null,
-              },
-            }));
-
-            if (!didAutoFitRef.current && resp?.features?.length) {
-              const b = computeGeoBounds(resp);
-              if (b) {
-                didAutoFitRef.current = true;
-                setFitBoundsCmd({ bounds: b, seq: Date.now() });
-              }
-            }
-          }
-        })
-        .catch((err) => {
-          if (controller.signal.aborted) return;
-          setLayerResults((prev) => ({
-            ...prev,
-            [req.key]: {
-              ...(prev[req.key] || {}),
-              loading: false,
-              error: err?.message || "Delta fetch failed",
-            },
-          }));
-        });
-    }
-
-    return () => controller.abort();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fetchSignature]);
-
-  // Helper to read combined layer data for Delta / Summary panes
-  const getPaneData = (slotId, gMetric, tMetric, wantGen, wantTx) => {
-    const gEntry = wantGen ? layerResults[layerKeyFor(slotId, "generators", gMetric)] : null;
-    const tEntry = wantTx ? layerResults[layerKeyFor(slotId, "transmission", tMetric)] : null;
-    const genFc = gEntry?.baseFc || null;
-    const txFc = tEntry?.baseFc || null;
-    const isLoading = Boolean((wantGen && gEntry?.loading) || (wantTx && tEntry?.loading));
-    const hasData = Boolean(genFc || txFc);
-    return {
-      genFc,
-      genValues: gEntry?.valuesMap || null,
-      genVersion: gEntry?.version || 0,
-      genSummary: gEntry?.summary || genFc?.summary || null,
-      txFc,
-      txValues: tEntry?.valuesMap || null,
-      txVersion: tEntry?.version || 0,
-      txSummary: tEntry?.summary || txFc?.summary || null,
-      // Only show spinner when pane has no rendered frame yet; keeps animation crisp
-      loading: isLoading && !hasData,
-      fetching: isLoading,
-    };
-  };
 
   const primarySlotForSummary = isPopout ? popoutSpec?.slot : targetSlot || baselineSlot;
   const primaryResult = primarySlotForSummary
@@ -1052,9 +917,8 @@ export default function CompareWorkspace({
         break;
       }
     }
-  }, [nativePipelines, pipelineVersion]);
+  }, [nativePipelines, pipelineVersion, didAutoFitRef]);
 
-  const anyLayerLoading = activeLayerReqs.some((r) => layerResults[r.key]?.loading);
   const resolvedDeltaSteps = primarySummary?.total_steps || 0;
   const resolvedPipelineSteps = firstTemporalPipeline?.totalSteps || 0;
   if (resolvedDeltaSteps > 0) {
@@ -1106,56 +970,6 @@ export default function CompareWorkspace({
     primarySummary?.ts_a,
     primarySummary?.ts_b,
   ]);
-
-  // Look-ahead prefetch next 2 frames for any active Delta panes during playback
-  // so frame transitions hit 0ms cache and stay locked to STEP_INTERVAL_MS.
-  useEffect(() => {
-    if (!playing || alignment === "summary" || totalSteps <= 1 || !activeLayerReqs.length || anyLayerLoading) {
-      return;
-    }
-    for (const offset of [1, 2]) {
-      const nextStep = (effectiveStep + offset) % totalSteps;
-      for (const req of activeLayerReqs) {
-        const geoKey = `${req.baseline.project}:${req.baseline.scenario}::${req.target.project}:${req.target.scenario}::${req.layerKind}`;
-        if (!baseGeoRef.current.has(geoKey)) continue;
-        const frameKey = `${req.baseline.slot_id}:${req.baseline.window_preset}::${req.target.slot_id}:${req.target.window_preset}::${req.layerKind}::${req.metric}::${alignment}::${effectiveAgg}::${nextStep}`;
-        if (frameCacheRef.current.has(frameKey) || prefetchInflightRef.current.has(frameKey)) {
-          continue;
-        }
-        prefetchInflightRef.current.add(frameKey);
-        apiFetch("/api/compare/delta", {
-          method: "POST",
-          name: "compareDeltaPrefetch",
-          body: {
-            baseline: req.baseline,
-            target: req.target,
-            layer_kind: req.layerKind,
-            metric: req.metric,
-            alignment,
-            agg_mode: effectiveAgg,
-            step_index: nextStep,
-            include_geometry: false,
-          },
-        })
-          .then((resp) => {
-            if (resp?.values_only) {
-              if (frameCacheRef.current.size >= 240) {
-                const firstKey = frameCacheRef.current.keys().next().value;
-                frameCacheRef.current.delete(firstKey);
-              }
-              frameCacheRef.current.set(frameKey, resp);
-            }
-          })
-          .catch(() => {
-            /* best-effort prefetch */
-          })
-          .finally(() => {
-            prefetchInflightRef.current.delete(frameKey);
-          });
-      }
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [playing, alignment, totalSteps, effectiveStep, anyLayerLoading, fetchSignature]);
 
   // Report current step upward so docked/tray CompareEntityChart shows live playhead
   useEffect(() => {

@@ -33,6 +33,12 @@ class ChatContext:
 # -- OpenAI-format tool definitions (consumed by ollama_client) --
 
 from lib.ai.tool_catalog import TOOL_DEFINITIONS, to_canonical  # noqa: F401  (re-exported)
+from lib.tools import UNIFIED_TOOLS
+from lib.tools.tile_routing import (
+    build_tile_basemap_payload,
+    build_tile_pan_payload,
+    normalize_basemap_features,
+)
 
 
 def execute_tool(
@@ -48,6 +54,19 @@ def execute_tool(
     # Accept legacy tool names (pre-canonicalization) by resolving to canonical.
     tool_name = to_canonical(tool_name)
     try:
+        if UNIFIED_TOOLS.has(tool_name):
+            return UNIFIED_TOOLS.dispatch(
+                tool_name,
+                arguments,
+                {
+                    "duckdb_engine": duckdb_engine,
+                    "registry": registry,
+                    "lineage_manager": lineage_manager,
+                    "chat_context": chat_context,
+                    "db": db,
+                    "inject_bus": _inject_bus,
+                },
+            )
         if tool_name == "query_data":
             return _exec_query(
                 arguments["sql"], duckdb_engine,
@@ -3100,6 +3119,13 @@ def _exec_pan_map(args: dict) -> str:
     except (TypeError, ValueError):
         zoom = 5.0
 
+    tile_id = args.get("tile_id")
+    if tile_id:
+        _inject_bus("mcp", build_tile_pan_payload(str(tile_id), latitude, longitude, zoom))
+        return json.dumps({
+            "message": f"Panned tile '{tile_id}' to ({latitude:.4f}, {longitude:.4f}) at zoom {zoom}.",
+        })
+
     _inject_bus("viewport", {
         "latitude": latitude,
         "longitude": longitude,
@@ -3158,7 +3184,11 @@ def _exec_set_basemap_detail(args: dict) -> str:
             "categories": BASEMAP_FEATURE_CATEGORIES,
         })
 
-    _inject_bus("mcp", {"type": "set-basemap-detail", "hidden": sorted(hidden_set)})
+    tile_id = args.get("tile_id")
+    if tile_id:
+        _inject_bus("mcp", build_tile_basemap_payload(str(tile_id), hidden_features=sorted(hidden_set)))
+    else:
+        _inject_bus("mcp", {"type": "set-basemap-detail", "hidden": sorted(hidden_set)})
     shown = sorted(known - hidden_set)
     return json.dumps({
         "message": (
@@ -3172,16 +3202,26 @@ def _exec_set_basemap_detail(args: dict) -> str:
 
 
 def _exec_set_basemap(args: dict) -> str:
-    """Switch the map's base layer (and synced displays). Payload mirrors the
-    MCP set_basemap tool so both surfaces drive the same frontend handler."""
-    basemap = str(args.get("basemap") or "").strip()
-    if basemap not in _BASEMAP_IDS:
+    """Switch the map's base layer (or a Compare tile via tile_id) and optional hidden features."""
+    raw_basemap = args.get("basemap")
+    basemap = str(raw_basemap).strip() if raw_basemap else None
+    hidden_features = args.get("hidden_features")
+    if basemap is not None and basemap not in _BASEMAP_IDS:
         return json.dumps({
             "error": f"Unknown basemap '{basemap}'.",
             "valid_basemaps": list(_BASEMAP_IDS),
         })
-    _inject_bus("mcp", {"type": "set-basemap", "basemap": basemap})
-    return json.dumps({"message": f"Switched the base map to '{basemap}'."})
+    tile_id = args.get("tile_id")
+    if tile_id:
+        _inject_bus("mcp", build_tile_basemap_payload(str(tile_id), basemap, hidden_features))
+        return json.dumps({"message": f"Updated basemap settings on tile '{tile_id}'."})
+    payload: dict[str, Any] = {"type": "set-basemap"}
+    if basemap is not None:
+        payload["basemap"] = basemap
+    if hidden_features is not None:
+        payload["hiddenFeatures"] = normalize_basemap_features(hidden_features)
+    _inject_bus("mcp", payload)
+    return json.dumps({"message": f"Updated base map ({basemap or 'unchanged'})."})
 
 
 def _exec_zoom_map(args: dict) -> str:

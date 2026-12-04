@@ -16,7 +16,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { fetchGeometryData, fetchScenarioLayers } from "./loaders.js";
 import { TimeseriesBuffer } from "./TimeseriesBuffer.js";
-import { createGenericLayer } from "./layer_generators.js";
+import { createLayerFromOptions } from "./layer_generators.js";
+import { getLayerDescriptor, layerTypeForKind } from "./layerRegistry.js";
 import { release as releaseWorkerCache } from "./workers/LayerWorkerCache.js";
 import { computeGeoBounds } from "./compareStyling.js";
 
@@ -155,54 +156,13 @@ function resolveLayerLocalStyle(layer) {
   };
 }
 
-function adaptStyleForTile(layerConfig, baseStyle, { genMetric, genRadiusMult, txWidthMult, layerStyles } = {}) {
+function adaptStyleForTile(layerConfig, baseStyle, opts = {}) {
   const layerType = layerConfig?.deck_layer_type;
-  // Merge saved single-scenario style overrides (captured from the main Map
-  // Editor or a saved Perspective) matched by layer id or deck_layer_type.
+  const layerStyles = opts.layerStyles;
   const customOverride =
     (layerStyles && (layerStyles[String(layerConfig?.id)] || layerStyles[layerType])) || null;
-  let style = customOverride ? { ...baseStyle, ...customOverride } : baseStyle;
-
-  if (layerType === "GeneratorLayer") {
-    if (genMetric === "curtailment") {
-      style = { ...style, curtailmentVisible: true };
-    } else if (genMetric === "availability") {
-      style = {
-        ...style,
-        generationVisible: false,
-        capacityVisible: true,
-        curtailmentVisible: false,
-      };
-    }
-    const rMult = Number(genRadiusMult);
-    if (Number.isFinite(rMult) && rMult > 0 && Math.abs(rMult - 1) > 1e-3) {
-      const baseR = Number(style.radiusScale ?? 1);
-      const baseMax = Number(style.radiusMaxPixels ?? 100);
-      style = {
-        ...style,
-        radiusScale: baseR * rMult,
-        radiusMaxPixels: Math.max(baseMax, Math.round(baseMax * rMult)),
-      };
-    }
-  } else if (layerType === "TransmissionLayer") {
-    const wMult = Number(txWidthMult);
-    if (Number.isFinite(wMult) && wMult > 0 && Math.abs(wMult - 1) > 1e-3) {
-      const rawBase = Number(style.lineWidthScale ?? 1);
-      // Bulk datasets sometimes ship a tiny default lineWidthScale (e.g. 0.012)
-      // that pins lines to lineWidthMinPixels (1px); use a sensible floor when
-      // the user explicitly scales line width up so the slider visibly responds.
-      const effBase = rawBase > 0 && rawBase < 0.25 && wMult > 1 ? 0.45 : rawBase || 1;
-      const baseMin = Number(style.lineWidthMinPixels ?? 1);
-      const baseMax = Number(style.lineWidthMaxPixels ?? 14);
-      style = {
-        ...style,
-        lineWidthScale: effBase * wMult,
-        lineWidthMinPixels: Math.max(0.5, baseMin * Math.min(wMult, 2.5)),
-        lineWidthMaxPixels: Math.max(baseMax, Math.round(baseMax * wMult)),
-      };
-    }
-  }
-  return style;
+  const merged = customOverride ? { ...baseStyle, ...customOverride } : baseStyle;
+  return getLayerDescriptor(layerType).adaptTileStyle(merged, opts);
 }
 
 /**
@@ -461,51 +421,21 @@ export class ScenarioRenderPipeline {
    */
   getEntityLiveSnapshot(layerKind, baseProps) {
     if (!baseProps) return null;
-    const eid = String(baseProps.entity_id ?? baseProps.name ?? "");
-    const targetType = layerKind === "transmission" ? "TransmissionLayer" : "GeneratorLayer";
-    const layer = this.layerConfigs.find((l) => l.deck_layer_type === targetType);
+    const targetType = layerTypeForKind(layerKind);
+    const layer = targetType
+      ? this.layerConfigs.find((l) => l.deck_layer_type === targetType)
+      : this.layerConfigs[0];
     const roleMap = layer ? this.buffersByLayer.get(layer.id) : null;
-    const primaryBuf = roleMap?.get("primary") || null;
-    const availBuf = roleMap?.get("availability") || null;
-
-    const primaryVal = primaryBuf?.currentValues?.has(eid)
-      ? Number(primaryBuf.currentValues.get(eid))
-      : null;
-    const availVal = availBuf?.currentValues?.has(eid)
-      ? Number(availBuf.currentValues.get(eid))
-      : null;
-
-    if (layerKind === "transmission") {
-      const rating = Number(baseProps.rating_mw ?? baseProps.capacity ?? 0);
-      const loadingPct =
-        primaryVal != null && rating > 0 ? (Math.abs(primaryVal) / rating) * 100 : null;
-      return {
-        ...baseProps,
-        entity_id: eid,
-        flow_mw: primaryVal,
-        loading_pct: loadingPct,
-        val_primary: loadingPct != null ? loadingPct : primaryVal,
-        unit: loadingPct != null ? "%" : "MW",
-        _nativePipeline: true,
-      };
-    }
-
-    const capStatic = Number(baseProps.capacity_mw ?? baseProps.nameplate_mw ?? 0);
-    const effectiveVal = primaryVal != null ? primaryVal : availVal != null ? availVal : capStatic;
-    return {
-      ...baseProps,
-      entity_id: eid,
-      generation_mw: primaryVal,
-      availability_mw: availVal,
-      val_primary: effectiveVal,
-      unit: "MW",
-      _nativePipeline: true,
-    };
+    return getLayerDescriptor(layer?.deck_layer_type || targetType).getLiveSnapshot(
+      baseProps,
+      roleMap,
+    );
   }
 
   /**
-   * Build deck.gl layers through GridSight's exact `createGenericLayer`
-   * (Web Worker precompute + WebGL2 rgba32float GPU Styles Texture).
+   * Build deck.gl layers through GridSight's exact `createLayerFromOptions`
+   * (Web Worker precompute + optional WebGL2 styles texture) using layerRegistry
+   * descriptors for draw order, visibility gating, and tile style adaptation.
    */
   buildDeckLayers({
     tileId = null,
@@ -524,16 +454,17 @@ export class ScenarioRenderPipeline {
   } = {}) {
     if (!this.layerConfigs.length) return [];
 
-    // Draw order: transmission/lines beneath generators/points
-    const ordered = [...this.layerConfigs].sort((a, b) => {
-      const rank = (t) => (t === "TransmissionLayer" ? 0 : t === "GeneratorLayer" ? 2 : 1);
-      return rank(a.deck_layer_type) - rank(b.deck_layer_type);
-    });
+    const opts = { showGenerators, showTransmission, genMetric, genRadiusMult, txWidthMult, layerStyles };
+    const ordered = [...this.layerConfigs].sort(
+      (a, b) =>
+        getLayerDescriptor(a.deck_layer_type).drawRank -
+        getLayerDescriptor(b.deck_layer_type).drawRank,
+    );
 
     const out = [];
     for (const lc of ordered) {
-      if (lc.deck_layer_type === "TransmissionLayer" && !showTransmission) continue;
-      if (lc.deck_layer_type === "GeneratorLayer" && !showGenerators) continue;
+      const desc = getLayerDescriptor(lc.deck_layer_type);
+      if (!desc.isVisible(opts)) continue;
 
       const geoData = this.geoByLayer.get(lc.id);
       if (!geoData) continue;
@@ -541,20 +472,8 @@ export class ScenarioRenderPipeline {
       const hasCustomOverride = Boolean(
         layerStyles && (layerStyles[String(lc.id)] || layerStyles[lc.deck_layer_type]),
       );
-      const hasScaleOverride =
-        (lc.deck_layer_type === "GeneratorLayer" &&
-          genRadiusMult != null &&
-          Math.abs(Number(genRadiusMult) - 1) > 1e-3) ||
-        (lc.deck_layer_type === "TransmissionLayer" &&
-          txWidthMult != null &&
-          Math.abs(Number(txWidthMult) - 1) > 1e-3);
-      const metricKey =
-        lc.deck_layer_type === "GeneratorLayer" && genMetric && genMetric !== "generation"
-          ? genMetric
-          : "default";
-      // Tiles with default styling share ONE worker entry; tiles with custom
-      // per-tile style/scale overrides isolate by tileId so they never fight
-      // over STYLE_CHANGED on a shared worker.
+      const hasScaleOverride = desc.hasScaleOverride(opts);
+      const metricKey = desc.metricKey(opts);
       const customKey =
         (hasCustomOverride || hasScaleOverride) && tileId ? `tile:${tileId}` : metricKey;
       const scopeKey = `${lc.id}::${customKey}`;
@@ -569,12 +488,7 @@ export class ScenarioRenderPipeline {
       }
       this._workerLayerIds.add(`generic-${scopedConfig.id}`);
       const baseStyle = this.localStyles.get(lc.id) || {};
-      const effectiveStyle = adaptStyleForTile(lc, baseStyle, {
-        genMetric,
-        genRadiusMult,
-        txWidthMult,
-        layerStyles,
-      });
+      const effectiveStyle = adaptStyleForTile(lc, baseStyle, opts);
 
       const roleMap = this.buffersByLayer.get(lc.id);
       const tsBufs = {};
@@ -584,36 +498,28 @@ export class ScenarioRenderPipeline {
         }
       }
       const primaryBuf = tsBufs.primary || null;
-      const layerKind = lc.deck_layer_type === "TransmissionLayer" ? "transmission" : "generators";
+      const layerKind = desc.layerKind;
 
-      const wrappedHover = onHover
-        ? (info) => {
-            onHover({ ...info, layerKind });
-          }
-        : null;
-      const wrappedClick = onClick
-        ? (info) => {
-            onClick({ ...info, layerKind });
-          }
-        : null;
+      const wrappedHover = onHover ? (info) => onHover({ ...info, layerKind }) : null;
+      const wrappedClick = onClick ? (info) => onClick({ ...info, layerKind }) : null;
 
-      const deckLayer = createGenericLayer(
-        scopedConfig,
+      const deckLayer = createLayerFromOptions({
+        layerConfig: scopedConfig,
         geoData,
-        null,
-        effectiveStyle,
-        primaryBuf,
-        this.tsVersion,
+        dataIndex: null,
+        localStyle: effectiveStyle,
+        timeseriesBuffer: primaryBuf,
+        tsVersion: this.tsVersion,
         transitionDuration,
-        wrappedHover,
-        wrappedClick,
-        tsBufs,
+        onHover: wrappedHover,
+        onClick: wrappedClick,
+        timeseriesBuffers: tsBufs,
         isAnimating,
         useWorkerPrecompute,
-        this._handleWorkerUpdate,
+        onWorkerUpdate: this._handleWorkerUpdate,
         useGpuTimeseries,
-        0,
-      );
+        staticVersion: 0,
+      });
       if (deckLayer) out.push(deckLayer);
     }
     return out;
