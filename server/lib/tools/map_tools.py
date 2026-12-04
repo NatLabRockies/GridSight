@@ -120,7 +120,7 @@ def _exec_update_map_view(args: dict[str, Any], ctx: dict[str, Any]) -> str:
     # 1. Validate basemap
     basemap: str | None = None
     if args.get("basemap") is not None:
-        basemap = str(args["basemap"]).strip()
+        basemap = str(args["basemap"]).strip().lower()
         if basemap not in VALID_BASEMAPS:
             return json.dumps({
                 "error": f"Unknown basemap '{basemap}'. Valid basemaps: {list(VALID_BASEMAPS)}",
@@ -210,13 +210,7 @@ def _exec_update_map_view(args: dict[str, Any], ctx: dict[str, Any]) -> str:
 
     # Single-scenario main map target
     if camera is not None:
-        vp = {
-            "latitude": camera.get("latitude"),
-            "longitude": camera.get("longitude"),
-            "zoom": camera.get("zoom", 5.0),
-            "bearing": camera.get("bearing", 0.0),
-            "pitch": camera.get("pitch", 0.0),
-        }
+        vp = dict(camera)
         inject_bus("viewport", vp)
         applied["camera"] = camera
 
@@ -335,6 +329,17 @@ def register_map_tools(registry: Any) -> None:
                             "patches, e.g. {'generators': {'visible': true, 'radiusScale': 1.8}, "
                             "'transmission': {'visible': false, 'widthScale': 2.0}}."
                         ),
+                        "additionalProperties": {
+                            "type": "object",
+                            "properties": {
+                                "visible": {"type": "boolean"},
+                                "radiusScale": {"type": "number"},
+                                "widthScale": {"type": "number"},
+                                "opacity": {"type": "number"},
+                                "fillColor": {"type": "string"},
+                                "lineColor": {"type": "string"},
+                            },
+                        },
                     },
                 },
             },

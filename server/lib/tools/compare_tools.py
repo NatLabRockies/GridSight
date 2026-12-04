@@ -91,8 +91,27 @@ def hydrate_compare_tiles_from_perspectives(
     return resolved_slots, resolved_tiles
 
 
+def _split_project_scenario(project: Any, scenario: Any) -> tuple[str, str]:
+    """Normalize slash-formatted project strings (e.g. project='p/s', scenario='s')."""
+    p = str(project or "").strip()
+    s = str(scenario or "").strip()
+    if "/" in p:
+        head, tail = p.split("/", 1)
+        if not s or s == tail:
+            return head.strip(), tail.strip()
+    return p, s
+
+
+def _normalize_slice_dict(raw: dict[str, Any]) -> dict[str, Any]:
+    d = dict(raw or {})
+    p, s = _split_project_scenario(d.get("project"), d.get("scenario"))
+    d["project"] = p
+    d["scenario"] = s
+    return d
+
+
 def _parse_slices(raw_slices: list[dict[str, Any]]) -> list[ScenarioSlice]:
-    return [ScenarioSlice.from_dict(s, i) for i, s in enumerate(raw_slices or [])]
+    return [ScenarioSlice.from_dict(_normalize_slice_dict(s), i) for i, s in enumerate(raw_slices or [])]
 
 
 def _fetch_perspective_from_db(db_mod: Any, pid: int) -> dict[str, Any] | None:
@@ -116,43 +135,61 @@ def _fetch_perspective_from_db(db_mod: Any, pid: int) -> dict[str, Any] | None:
 
 def _exec_detect_stress_windows(args: dict[str, Any], ctx: dict[str, Any]) -> str:
     engine = ctx["duckdb_engine"]
-    res = detect_stress_windows(
-        engine.conn,
-        engine._lock,
-        str(args["project"]),
-        str(args["scenario"]),
-    )
-    return json.dumps(res, default=str)
+    project, scenario = _split_project_scenario(args.get("project"), args.get("scenario"))
+    if not project or not scenario:
+        return json.dumps({"error": "Both 'project' and 'scenario' are required."})
+    try:
+        res = detect_stress_windows(engine.conn, engine._lock, project, scenario)
+        return json.dumps(res, default=str)
+    except (KeyError, ValueError) as exc:
+        return json.dumps({"error": str(exc)})
 
 
 def _exec_get_comparison_scorecard(args: dict[str, Any], ctx: dict[str, Any]) -> str:
     engine = ctx["duckdb_engine"]
     slices = _parse_slices(args.get("slices") or [])
-    res = compute_scorecard(
-        engine.conn,
-        engine._lock,
-        slices,
-        baseline_slot_id=args.get("baseline_slot_id"),
-    )
-    return json.dumps(res, default=str)
+    if not slices:
+        return json.dumps({"error": "'slices' must be a non-empty list of scenario slices."})
+    try:
+        res = compute_scorecard(
+            engine.conn,
+            engine._lock,
+            slices,
+            baseline_slot_id=args.get("baseline_slot_id"),
+        )
+        return json.dumps(res, default=str)
+    except (KeyError, ValueError) as exc:
+        return json.dumps({"error": str(exc)})
 
 
 def _exec_get_comparison_delta(args: dict[str, Any], ctx: dict[str, Any]) -> str:
     engine = ctx["duckdb_engine"]
-    baseline = ScenarioSlice.from_dict(args["baseline"], 0)
-    target = ScenarioSlice.from_dict(args["target"], 1)
-    res = compute_spatial_delta(
-        engine.conn,
-        engine._lock,
-        baseline,
-        target,
-        layer_kind=str(args.get("layer_kind") or "generators"),
-        metric=args.get("metric"),
-        alignment=str(args.get("alignment") or "summary"),
-        agg_mode=str(args.get("agg_mode") or "mean"),
-        step_index=int(args.get("step_index") or 0),
-        include_geometry=False,
-    )
+    raw_base = args.get("baseline")
+    raw_target = args.get("target")
+    if (not raw_base or not raw_target) and isinstance(args.get("slices"), list) and len(args["slices"]) >= 2:
+        raw_base = args["slices"][0]
+        raw_target = args["slices"][1]
+    if not raw_base or not raw_target:
+        return json.dumps({
+            "error": "Provide 'baseline' and 'target' scenario slice objects (or a 2-element 'slices' list).",
+        })
+    try:
+        baseline = ScenarioSlice.from_dict(_normalize_slice_dict(raw_base), 0)
+        target = ScenarioSlice.from_dict(_normalize_slice_dict(raw_target), 1)
+        res = compute_spatial_delta(
+            engine.conn,
+            engine._lock,
+            baseline,
+            target,
+            layer_kind=str(args.get("layer_kind") or "generators"),
+            metric=args.get("metric"),
+            alignment=str(args.get("alignment") or "summary"),
+            agg_mode=str(args.get("agg_mode") or "mean"),
+            step_index=int(args.get("step_index") or 0),
+            include_geometry=False,
+        )
+    except (KeyError, ValueError) as exc:
+        return json.dumps({"error": str(exc)})
     # Return compact top-N movers + summary so LLM context stays lean
     top_n = max(1, min(100, int(args.get("top_n") or 20)))
     values = res.get("values") or {}
@@ -184,26 +221,40 @@ def _exec_get_comparison_delta(args: dict[str, Any], ctx: dict[str, Any]) -> str
 def _exec_get_comparison_entity_series(args: dict[str, Any], ctx: dict[str, Any]) -> str:
     engine = ctx["duckdb_engine"]
     slices = _parse_slices(args.get("slices") or [])
+    if not slices or not args.get("entity_id"):
+        return json.dumps({"error": "Both 'slices' and 'entity_id' are required."})
     layer_kind = str(args.get("layer_kind") or "generators").strip().lower()
     default_table = "line_flow" if layer_kind in ("transmission", "branches", "lines") else "generation"
     table_name = str(args.get("table_name") or args.get("metric") or default_table)
-    res = compute_entity_series(
-        engine.conn,
-        engine._lock,
-        slices,
-        entity_id=str(args["entity_id"]),
-        table_name=table_name,
-        alignment=str(args.get("alignment") or "sun_sat_window"),
-        baseline_slot_id=args.get("baseline_slot_id"),
-    )
-    return json.dumps(res, default=str)
+    try:
+        res = compute_entity_series(
+            engine.conn,
+            engine._lock,
+            slices,
+            entity_id=str(args["entity_id"]),
+            table_name=table_name,
+            alignment=str(args.get("alignment") or "sun_sat_window"),
+            baseline_slot_id=args.get("baseline_slot_id"),
+        )
+        return json.dumps(res, default=str)
+    except (KeyError, ValueError) as exc:
+        return json.dumps({"error": str(exc)})
 
 
 def _exec_configure_compare_tiles(args: dict[str, Any], ctx: dict[str, Any]) -> str:
     db_mod = ctx.get("db")
     inject_bus = ctx["inject_bus"]
+    raw_slots = args.get("slots") or args.get("slices")
+    if isinstance(raw_slots, list):
+        norm_slots = []
+        for idx, s in enumerate(raw_slots):
+            if isinstance(s, dict):
+                sd = _normalize_slice_dict(s)
+                sd.setdefault("slot_id", f"slot-{idx + 1}")
+                norm_slots.append(sd)
+        raw_slots = norm_slots
     resolved_slots, resolved_tiles = hydrate_compare_tiles_from_perspectives(
-        args.get("slots"),
+        raw_slots,
         args.get("tiles"),
         lambda pid: _fetch_perspective_from_db(db_mod, pid),
     )
@@ -242,14 +293,15 @@ def register_compare_tools(registry) -> None:
 
     slice_schema = {
         "type": "object",
+        "description": "Scenario slice. Only 'project' and 'scenario' are required; all other fields default automatically.",
         "properties": {
-            "slot_id": {"type": "string"},
-            "project": {"type": "string"},
-            "scenario": {"type": "string"},
-            "label": {"type": "string"},
-            "window_preset": {"type": "string"},
-            "start_ts": {"type": "string"},
-            "end_ts": {"type": "string"},
+            "project": {"type": "string", "description": "Bulk project name (required)."},
+            "scenario": {"type": "string", "description": "Bulk scenario name (required)."},
+            "slot_id": {"type": "string", "description": "Optional slot ID (auto-assigned if omitted)."},
+            "label": {"type": "string", "description": "Optional display label."},
+            "window_preset": {"type": "string", "description": "Optional window preset (defaults to 'full')."},
+            "start_ts": {"type": "string", "description": "Optional ISO start timestamp (defaults to full range)."},
+            "end_ts": {"type": "string", "description": "Optional ISO end timestamp (defaults to full range)."},
         },
         "required": ["project", "scenario"],
     }

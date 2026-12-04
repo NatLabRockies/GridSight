@@ -202,6 +202,8 @@ class EvalEnvironment:
                     registry=None,
                     db=None,
                 )
+        except Exception as exc:
+            raw = json.dumps({"error": f"{type(exc).__name__}: {exc}"})
         finally:
             ai_tools._inject_bus = orig_inject
 
@@ -250,33 +252,65 @@ class GoldenTrajectoryDriver:
             env.invoke(step["tool"], step.get("arguments") or {})
 
 
+def _extract_fallback_tool_calls(content: str, known_names: set[str]) -> list[dict[str, Any]]:
+    """Fallback parser for small local models that emit JSON tool calls in text."""
+    if not content:
+        return []
+    found: list[dict[str, Any]] = []
+    decoder = json.JSONDecoder()
+    idx = 0
+    while idx < len(content):
+        brace = content.find("{", idx)
+        if brace == -1:
+            break
+        try:
+            obj, end = decoder.raw_decode(content, brace)
+        except Exception:
+            idx = brace + 1
+            continue
+        idx = end
+        if isinstance(obj, dict):
+            name = obj.get("name") or obj.get("tool")
+            args = obj.get("arguments") or obj.get("parameters") or {}
+            if isinstance(name, str) and name in known_names and isinstance(args, dict):
+                found.append({"id": f"fallback-{len(found)+1}", "function": {"name": name, "arguments": args}})
+    return found
+
+
 class OpenAICompatibleDriver:
-    """Live LLM eval driver for Ollama (e.g. gemma4:e2b), Hermes, or Gemini OpenAI-compat."""
+    """Live LLM eval driver with small-model harness (Ollama, Hermes, Gemini OpenAI-compat)."""
 
     def __init__(
         self,
         *,
         base_url: str = "http://localhost:11434/v1",
-        model: str = "gemma4:e2b",
+        model: str = "gemma4:e2b-mlx",
         api_key: str = "ollama",
         max_turns: int = 6,
         timeout_seconds: float = 120.0,
+        no_think: bool = False,
+        verbose: bool = False,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.api_key = api_key
         self.max_turns = max_turns
         self.timeout_seconds = timeout_seconds
+        self.no_think = no_think
+        self.verbose = verbose
         self.prompt_tokens = 0
         self.completion_tokens = 0
 
     def _chat(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> dict[str, Any]:
-        body = json.dumps({
+        req_payload: dict[str, Any] = {
             "model": self.model,
             "messages": messages,
             "tools": tools,
             "temperature": 0.0,
-        }).encode("utf-8")
+        }
+        if self.no_think:
+            req_payload["think"] = False
+        body = json.dumps(req_payload).encode("utf-8")
         req = urllib.request.Request(
             f"{self.base_url}/chat/completions",
             data=body,
@@ -291,27 +325,47 @@ class OpenAICompatibleDriver:
 
     def run_task(self, task: dict[str, Any], env: EvalEnvironment) -> None:
         tools = UNIFIED_TOOLS.to_openai_declarations(include_extensions=True)
+        known_names = {t["function"]["name"] for t in tools}
         messages: list[dict[str, Any]] = [
             {
                 "role": "system",
                 "content": (
-                    "You are GridSight's assistant. Accomplish the user's request by calling "
-                    "the provided tools directly and concisely. Use sparse-patch `update_map_view` "
-                    "to combine camera, basemap, basemap feature, and layer updates into one call "
-                    "whenever possible."
+                    "You are GridSight's assistant. Accomplish ALL parts of the user's request by "
+                    "calling the provided tools directly—never ask clarifying questions for optional "
+                    "parameters (slot_id, window_preset, start_ts, end_ts all default automatically; "
+                    "only project and scenario are required). Pass `project` and `scenario` as "
+                    "separate strings (e.g. project='eval_proj', scenario='high_re'). Use "
+                    "sparse-patch `update_map_view` to combine camera, basemap, basemap feature, "
+                    "and layer updates into one call. Do not stop until every part of the prompt "
+                    "has been executed."
                 ),
             },
             {"role": "user", "content": str(task.get("prompt") or "")},
         ]
-        for _turn in range(self.max_turns):
+        nudged = False
+        for turn in range(self.max_turns):
             data = self._chat(messages, tools)
             usage = data.get("usage") or {}
             self.prompt_tokens += int(usage.get("prompt_tokens") or 0)
             self.completion_tokens += int(usage.get("completion_tokens") or 0)
             msg = ((data.get("choices") or [{}])[0]).get("message") or {}
             tool_calls = msg.get("tool_calls") or []
+            if not tool_calls and isinstance(msg.get("content"), str):
+                tool_calls = _extract_fallback_tool_calls(msg["content"], known_names)
+            if self.verbose:
+                print(
+                    f"    [turn {turn}] calls={[tc.get('function', {}).get('name') for tc in tool_calls]} "
+                    f"text={str(msg.get('content') or '')[:140]!r}"
+                )
             messages.append(msg)
             if not tool_calls:
+                if not nudged and len(env.call_results) == 0:
+                    nudged = True
+                    messages.append({
+                        "role": "user",
+                        "content": "Execute the required tool calls now using the tool calling interface.",
+                    })
+                    continue
                 break
             for tc in tool_calls:
                 fn = tc.get("function") or {}
@@ -325,6 +379,8 @@ class OpenAICompatibleDriver:
                 else:
                     parsed_args = dict(raw_args)
                 rec = env.invoke(tname, parsed_args)
+                if self.verbose:
+                    print(f"      -> {tname}({parsed_args}) => ok={rec['ok']}")
                 messages.append({
                     "role": "tool",
                     "tool_call_id": tc.get("id") or tname,
@@ -509,6 +565,8 @@ def main() -> int:
     parser.add_argument("--base-url", type=str, default="http://localhost:11434/v1", help="OpenAI-compatible base URL")
     parser.add_argument("--api-key", type=str, default="ollama", help="API key for live endpoint")
     parser.add_argument("--max-turns", type=int, default=6, help="Max LLM turns per task")
+    parser.add_argument("--no-think", action="store_true", help="Disable thinking mode (Ollama think=false)")
+    parser.add_argument("--verbose", action="store_true", help="Print per-turn tool-call traces")
     args = parser.parse_args()
 
     driver: AgentDriver | None = None
@@ -518,6 +576,8 @@ def main() -> int:
             model=args.model,
             api_key=args.api_key,
             max_turns=args.max_turns,
+            no_think=args.no_think,
+            verbose=args.verbose,
         )
 
     report = run_eval_suite(tasks_path=args.tasks, driver=driver)

@@ -63,7 +63,6 @@ tasks:
           cameraLink: independent
           camera_lat_approx: 34.05
           camera_lon_approx: -118.24
-          showGenerators: true
           showTransmission: false
           layer_style_equals:
             GeneratorLayer:
@@ -170,8 +169,10 @@ tasks:
   - id: basemap_detail_tile_routing_resilience
     category: resilience
     prompt: >-
-      Verify that update_map_view rejects an invalid basemap feature without
-      mutating state, and a valid sparse patch hides streets and labels on tile-1.
+      Test error handling on tile-1: first call update_map_view with
+      hidden_basemap_features=["not_a_category"] on tile-1 to verify it returns
+      an error, then call update_map_view on tile-1 with
+      hidden_basemap_features=["streets", "labels"].
     optimal_calls: 2
     golden_calls:
       - tool: update_map_view

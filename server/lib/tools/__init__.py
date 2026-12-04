@@ -342,6 +342,19 @@ class ToolRegistry:
         if spec is None:
             raise KeyError(f"Unknown unified tool: {name}")
 
+        # Small-model harness normalizer: some 2B-4B models accidentally wrap tool
+        # arguments inside `{"properties": {...}}` or `{"parameters": {...}}`.
+        args = dict(arguments or {})
+        declared_props = (spec.parameters.get("properties") or {}).keys()
+        if len(args) == 1:
+            only_key = next(iter(args))
+            if (
+                only_key in ("properties", "parameters", "arguments")
+                and only_key not in declared_props
+                and isinstance(args[only_key], dict)
+            ):
+                args = dict(args[only_key])
+
         if isinstance(ctx, ToolContext):
             effective_ctx = ctx.for_extension(spec.extension) if spec.extension else ctx
             ctx_dict = effective_ctx.as_dict()
@@ -356,7 +369,7 @@ class ToolRegistry:
 
         t0 = time.perf_counter()
         try:
-            raw = spec.handler(arguments or {}, ctx_dict)
+            raw = spec.handler(args, ctx_dict)
         except Exception as exc:
             dur_ms = (time.perf_counter() - t0) * 1000.0
             err_payload = json.dumps({"error": str(exc)})
