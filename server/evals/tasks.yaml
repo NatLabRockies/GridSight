@@ -293,3 +293,66 @@ tasks:
         name: California Grid Tour
         min_chapters: 2
         activated: true
+
+  - id: sql_self_repair_from_bad_column
+    category: sql
+    prompt: >-
+      Use run_sql_query to find the maximum generation for pv_1 in
+      bulk_eval_proj__high_re.generation (note: if a column name like gen_mw
+      fails, use the available_tables hint from the error to self-repair and
+      retry with the real column name).
+    optimal_calls: 2
+    golden_calls:
+      - tool: run_sql_query
+        arguments:
+          sql: "SELECT MAX(gen_mw) FROM bulk_eval_proj__high_re.generation WHERE entity_id = 'pv_1'"
+      - tool: run_sql_query
+        arguments:
+          sql: "SELECT MAX(value_mw) AS max_pv_mw FROM bulk_eval_proj__high_re.generation WHERE entity_id = 'pv_1'"
+    assertions:
+      max_errors: 2
+      sql_numeric_match:
+        expected: 83.0
+        tolerance: 0.5
+
+  - id: multi_turn_story_then_tile_tweak
+    category: multi_turn
+    turns:
+      - >-
+        Create and activate a 2-chapter story named "Multi-Turn Demo" with
+        Chapter 1 ("Base") on dark-matter basemap and Chapter 2 ("Compare")
+        comparing eval_proj/base and eval_proj/high_re.
+      - >-
+        Now update tile-2 using update_map_view to switch to the satellite
+        basemap and hide labels.
+    optimal_calls: 2
+    golden_calls:
+      - tool: create_story
+        arguments:
+          name: Multi-Turn Demo
+          activate: true
+          chapters:
+            - title: Base
+              basemap: dark-matter
+            - title: Compare
+              compare:
+                slots:
+                  - project: eval_proj
+                    scenario: base
+                  - project: eval_proj
+                    scenario: high_re
+      - tool: update_map_view
+        arguments:
+          tile_id: tile-2
+          basemap: satellite
+          hidden_basemap_features: ["labels"]
+    assertions:
+      max_errors: 0
+      story_created:
+        name: Multi-Turn Demo
+        min_chapters: 2
+        activated: true
+      tile_patches:
+        tile-2:
+          baseLayer: satellite
+          hiddenBasemapFeatures: ["labels"]

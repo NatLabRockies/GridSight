@@ -666,22 +666,24 @@ async def chat_stream(
     from lib.ai.context_budget import (
         SET_REASONING_EFFORT_DECL,
         compact_conversation_history,
+        select_chat_tools,
         select_reasoning_effort,
     )
 
+    scoped_tools = select_chat_tools(message, TOOL_DEFINITIONS)
     auto_reasoning = (reasoning_effort == "auto")
     if auto_reasoning:
         active_effort: str | None = select_reasoning_effort(message)
         active_think = active_effort != "none"
         chat_tools = (
-            [*TOOL_DEFINITIONS, SET_REASONING_EFFORT_DECL]
+            [*scoped_tools, SET_REASONING_EFFORT_DECL]
             if active_effort == "none"
-            else TOOL_DEFINITIONS
+            else scoped_tools
         )
     else:
         active_effort = reasoning_effort
         active_think = think
-        chat_tools = TOOL_DEFINITIONS
+        chat_tools = scoped_tools
 
     try:
         for _round in range(round_budget):

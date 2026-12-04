@@ -61,6 +61,17 @@ function getBackendWsUrl() {
 }
 const PORT = parseInt(process.env.BUN_PORT ?? "3001", 10);
 const IS_PROD = process.env.NODE_ENV === "production";
+// Dev-only auth bypass: skips the login gate when explicitly opted in via
+// GRIDSIGHT_DEV_NO_AUTH=1 (or DEV_NO_AUTH=1). Strictly disabled in production.
+const DEV_NO_AUTH =
+  !IS_PROD &&
+  (process.env.GRIDSIGHT_DEV_NO_AUTH === "1" ||
+    process.env.GRIDSIGHT_DEV_NO_AUTH === "true" ||
+    process.env.DEV_NO_AUTH === "1" ||
+    process.env.DEV_NO_AUTH === "true");
+if (DEV_NO_AUTH) {
+  console.warn("[GridSight] DEV_NO_AUTH enabled — skipping login gate (non-production only)");
+}
 // SECURE_COOKIE controls the Secure flag on the session cookie independently
 // of NODE_ENV.  Set to 'true' only when serving over HTTPS.
 // In a local Docker Compose setup (HTTP), this must be 'false' (the default)
@@ -117,6 +128,9 @@ function createSession(user) {
 }
 
 function getSession(token) {
+  if (DEV_NO_AUTH) {
+    return { user: ADMIN_USER, createdAt: Date.now(), devBypass: true };
+  }
   if (!token) return null;
   const session = sessions.get(token);
   if (!session) return null;

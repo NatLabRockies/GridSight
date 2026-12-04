@@ -368,17 +368,7 @@ class OpenAICompatibleDriver:
             return json.loads(resp.read().decode("utf-8"))
 
     def run_task(self, task: dict[str, Any], env: EvalEnvironment) -> None:
-        prompt_text = str(task.get("prompt") or "")
-        tools = select_tools_for_prompt(prompt_text, UNIFIED_TOOLS, include_extensions=True)
-        if self.reasoning_mode == "auto":
-            current_effort: str | None = select_reasoning_effort(prompt_text)
-            if current_effort == "none":
-                tools = [*tools, SET_REASONING_EFFORT_DECL]
-        elif self.reasoning_mode == "none":
-            current_effort = "none"
-        else:
-            current_effort = None
-        known_names = {t["function"]["name"] for t in tools}
+        user_turns = [str(t) for t in (task.get("turns") or [task.get("prompt") or ""]) if str(t).strip()]
         messages: list[dict[str, Any]] = [
             {
                 "role": "system",
@@ -393,66 +383,80 @@ class OpenAICompatibleDriver:
                     "has been executed, then keep your final reply to 1 short sentence."
                 ),
             },
-            {"role": "user", "content": prompt_text},
         ]
-        nudged = False
-        for turn in range(self.max_turns):
-            data = self._chat(compact_conversation_history(messages), tools, effort=current_effort)
-            usage = data.get("usage") or {}
-            self.prompt_tokens += int(usage.get("prompt_tokens") or 0)
-            self.completion_tokens += int(usage.get("completion_tokens") or 0)
-            msg = ((data.get("choices") or [{}])[0]).get("message") or {}
-            tool_calls = msg.get("tool_calls") or []
-            if not tool_calls and isinstance(msg.get("content"), str):
-                tool_calls = _extract_fallback_tool_calls(msg["content"], known_names)
-            if self.verbose:
-                print(
-                    f"    [turn {turn} effort={current_effort or 'on'}] "
-                    f"calls={[tc.get('function', {}).get('name') for tc in tool_calls]} "
-                    f"text={str(msg.get('content') or '')[:140]!r}"
-                )
-            messages.append(msg)
-            if not tool_calls:
-                if not nudged and len(env.call_results) == 0:
-                    nudged = True
-                    if self.reasoning_mode == "auto" and current_effort == "none":
+
+        for user_prompt in user_turns:
+            tools = select_tools_for_prompt(user_prompt, UNIFIED_TOOLS, include_extensions=True)
+            if self.reasoning_mode == "auto":
+                current_effort: str | None = select_reasoning_effort(user_prompt)
+                if current_effort == "none":
+                    tools = [*tools, SET_REASONING_EFFORT_DECL]
+            elif self.reasoning_mode == "none":
+                current_effort = "none"
+            else:
+                current_effort = None
+            known_names = {t["function"]["name"] for t in tools}
+            messages.append({"role": "user", "content": user_prompt})
+            calls_before_turn = len(env.call_results)
+            nudged = False
+
+            for turn in range(self.max_turns):
+                data = self._chat(compact_conversation_history(messages), tools, effort=current_effort)
+                usage = data.get("usage") or {}
+                self.prompt_tokens += int(usage.get("prompt_tokens") or 0)
+                self.completion_tokens += int(usage.get("completion_tokens") or 0)
+                msg = ((data.get("choices") or [{}])[0]).get("message") or {}
+                tool_calls = msg.get("tool_calls") or []
+                if not tool_calls and isinstance(msg.get("content"), str):
+                    tool_calls = _extract_fallback_tool_calls(msg["content"], known_names)
+                if self.verbose:
+                    print(
+                        f"    [turn {turn} effort={current_effort or 'on'}] "
+                        f"calls={[tc.get('function', {}).get('name') for tc in tool_calls]} "
+                        f"text={str(msg.get('content') or '')[:140]!r}"
+                    )
+                messages.append(msg)
+                if not tool_calls:
+                    if not nudged and len(env.call_results) == calls_before_turn:
+                        nudged = True
+                        if self.reasoning_mode == "auto" and current_effort == "none":
+                            current_effort = "medium"
+                        messages.append({
+                            "role": "user",
+                            "content": "Execute the required tool calls now using the tool calling interface.",
+                        })
+                        continue
+                    break
+                for tc in tool_calls:
+                    fn = tc.get("function") or {}
+                    tname = str(fn.get("name") or "")
+                    raw_args = fn.get("arguments") or "{}"
+                    if isinstance(raw_args, str):
+                        try:
+                            parsed_args = json.loads(raw_args)
+                        except Exception:
+                            parsed_args = {}
+                    else:
+                        parsed_args = dict(raw_args)
+                    if tname == "set_reasoning_effort":
+                        lvl = str(parsed_args.get("level") or "medium").strip().lower()
+                        current_effort = "none" if lvl == "none" else lvl
+                        messages.append({
+                            "role": "tool",
+                            "tool_call_id": tc.get("id") or tname,
+                            "content": json.dumps({"status": "ok", "reasoning_effort": current_effort}),
+                        })
+                        continue
+                    rec = env.invoke(tname, parsed_args)
+                    if self.verbose:
+                        print(f"      -> {tname}({parsed_args}) => ok={rec['ok']}")
+                    if not rec["ok"] and self.reasoning_mode == "auto" and current_effort == "none":
                         current_effort = "medium"
-                    messages.append({
-                        "role": "user",
-                        "content": "Execute the required tool calls now using the tool calling interface.",
-                    })
-                    continue
-                break
-            for tc in tool_calls:
-                fn = tc.get("function") or {}
-                tname = str(fn.get("name") or "")
-                raw_args = fn.get("arguments") or "{}"
-                if isinstance(raw_args, str):
-                    try:
-                        parsed_args = json.loads(raw_args)
-                    except Exception:
-                        parsed_args = {}
-                else:
-                    parsed_args = dict(raw_args)
-                if tname == "set_reasoning_effort":
-                    lvl = str(parsed_args.get("level") or "medium").strip().lower()
-                    current_effort = "none" if lvl == "none" else lvl
                     messages.append({
                         "role": "tool",
                         "tool_call_id": tc.get("id") or tname,
-                        "content": json.dumps({"status": "ok", "reasoning_effort": current_effort}),
+                        "content": json.dumps(rec["result"], default=str),
                     })
-                    continue
-                rec = env.invoke(tname, parsed_args)
-                if self.verbose:
-                    print(f"      -> {tname}({parsed_args}) => ok={rec['ok']}")
-                if not rec["ok"] and self.reasoning_mode == "auto" and current_effort == "none":
-                    current_effort = "medium"
-                messages.append({
-                    "role": "tool",
-                    "tool_call_id": tc.get("id") or tname,
-                    "content": json.dumps(rec["result"], default=str),
-                })
 
 
 def _merged_tile_patches(bus_events: list[tuple[str, dict[str, Any]]]) -> dict[str, dict[str, Any]]:

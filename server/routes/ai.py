@@ -36,7 +36,7 @@ class ChatBody(BaseModel):
     active_story_id: int | None = None
     active_perspective_id: int | None = None
     visible_layer_ids: list[int] | None = None
-    reasoning_effort: str | None = None   # low | medium | high
+    reasoning_effort: str | None = None   # auto | none | low | medium | high
     extra_instructions: str | None = None
     provider: str | None = None
     model: str | None = None

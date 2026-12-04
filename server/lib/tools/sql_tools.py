@@ -97,9 +97,12 @@ def execute_safe_sql(
             "hint": (
                 "Check exact schema.table and column names in `available_tables`. "
                 "Bulk scenarios live in `gs_bulk.scenarios` and per-scenario schemas "
-                "`bulk_<project>__<scenario>.<table>`. Note: negative generation values "
-                "represent storage charging (lossless); check `gs_bulk.scenarios.load_sign` "
-                "for load sign conventions."
+                "`bulk_<project>__<scenario>.<table>`. In time-series tables (`generation`, "
+                "`availability`, `line_flow`), identifiers like `'pv_1'` or `'batt_new'` are "
+                "`entity_id` values (whereas `generators.name` holds human labels)—filter by "
+                "`entity_id` directly (or `entity_id = ... OR name = ...` when joining). "
+                "Note: negative generation values represent storage charging (lossless); "
+                "check `gs_bulk.scenarios.load_sign` for load sign conventions."
             ),
             "available_tables": hints,
         }
@@ -127,9 +130,11 @@ def register_sql_tools(registry: Any) -> None:
                 "Run a read-only DuckDB SQL query (`SELECT` / `WITH`) against GridSight's "
                 "mounted tables (`gs_bulk.scenarios`, `bulk_<project>__<scenario>.load`, "
                 "`generation`, `availability`, `line_flow`, `generators`, `branches`, and "
-                "`ext_*.*`). On any column/table error, returns exact available schema.table "
-                "and column names for instant self-repair. Note: negative generation values "
-                "represent storage charging (lossless)."
+                "`ext_*.*`). In time-series tables, filter directly by `entity_id` (e.g. "
+                "`WHERE entity_id = 'pv_1'`; `generators.name` holds human display labels). "
+                "On any column/table error, returns exact available schema.table and column "
+                "names for instant self-repair. Note: negative generation values represent "
+                "storage charging (lossless)."
             ),
             parameters={
                 "type": "object",

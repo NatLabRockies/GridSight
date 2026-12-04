@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "bun run --bun dev:server & bun run dev:client",
+    "dev:no-auth": "GRIDSIGHT_DEV_NO_AUTH=1 bun run dev",
     "dev:client": "vite",
     "dev:server": "bun --watch server/index.js",
     "build": "vite build",

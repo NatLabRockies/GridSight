@@ -91,6 +91,7 @@ class ExtensionRegistry:
                 ext.on_startup(ext_context)
                 self._extensions[manifest.name] = ext
                 self._manifests[manifest.name] = manifest
+                self._sync_extension_tools(ext, manifest)
                 logger.info(
                     "Loaded extension: %s v%s (%s)",
                     manifest.display_name,
@@ -120,14 +121,75 @@ class ExtensionRegistry:
         ext.on_startup(ext_context)
         self._extensions[manifest.name] = ext
         self._manifests[manifest.name] = manifest
+        self._sync_extension_tools(ext, manifest)
         logger.info(
             "Registered built-in extension: %s v%s (%s)",
             manifest.display_name, manifest.version, manifest.name,
         )
 
+    def _sync_extension_tools(
+        self, ext: GridSightExtensionBase, manifest: ExtensionManifest
+    ) -> int:
+        """Auto-register an extension's `Capability.TOOLS` into `UNIFIED_TOOLS`."""
+        from gridsight.extensions import Capability
+        from lib.tools import UNIFIED_TOOLS
+
+        UNIFIED_TOOLS.unregister_extension(manifest.name)
+        if Capability.TOOLS not in manifest.capabilities:
+            return 0
+        registered = 0
+        try:
+            tool_specs = ext.list_tools() or []
+        except Exception:
+            logger.exception("Failed to list tools for extension %s", manifest.name)
+            return 0
+
+        for spec in tool_specs:
+            tname = getattr(spec, "name", None) or (spec.get("name") if isinstance(spec, dict) else None)
+            tdesc = getattr(spec, "description", None) or (spec.get("description") if isinstance(spec, dict) else "")
+            tparams = (
+                getattr(spec, "parameters", None)
+                or getattr(spec, "input_schema", None)
+                or (spec.get("parameters") if isinstance(spec, dict) else None)
+                or {"type": "object", "properties": {}}
+            )
+            if not tname:
+                continue
+
+            def _make_handler(target_ext: GridSightExtensionBase, target_tool: str):
+                def _handler(arguments: dict[str, Any], _ctx: dict[str, Any]) -> str:
+                    import json as _json
+
+                    res = target_ext.call_tool(target_tool, arguments or {})
+                    return _json.dumps(
+                        {"extension": manifest.name, "tool": target_tool, "result": res},
+                        default=str,
+                    )
+                return _handler
+
+            try:
+                UNIFIED_TOOLS.register_extension_tool(
+                    extension=manifest.name,
+                    name=str(tname),
+                    description=str(tdesc or f"Tool {tname}"),
+                    parameters=tparams if isinstance(tparams, dict) else {"type": "object", "properties": {}},
+                    handler=_make_handler(ext, str(tname)),
+                )
+                registered += 1
+            except Exception:
+                logger.exception(
+                    "Failed to register extension tool %s.%s in UNIFIED_TOOLS",
+                    manifest.name,
+                    tname,
+                )
+        return registered
+
     def shutdown_all(self) -> None:
+        from lib.tools import UNIFIED_TOOLS
+
         for name, ext in self._extensions.items():
             try:
+                UNIFIED_TOOLS.unregister_extension(name)
                 ext.on_shutdown()
             except Exception:
                 logger.exception("Error shutting down extension %s", name)

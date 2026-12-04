@@ -181,3 +181,44 @@ def test_select_reasoning_effort_routes_simple_vs_complex():
     assert select_reasoning_effort("Find the maximum load in bulk_eval_proj__high_re.load") == "none"
     assert select_reasoning_effort("Join availability and generation to compute curtailment") == "medium"
     assert select_reasoning_effort("Find stress windows and pull entity series for pv_1") == "medium"
+
+
+def test_extension_registry_auto_registers_and_unregisters_capability_tools(tmp_path):
+    from gridsight.extensions import Capability, ExtensionContext, ExtensionManifest, GridSightExtensionBase
+    from lib.extensions.registry import ExtensionRegistry
+
+    class _DummyToolExt(GridSightExtensionBase):
+        def get_manifest(self) -> ExtensionManifest:
+            return ExtensionManifest(
+                name="auto_ext",
+                display_name="Auto Ext",
+                version="0.1.0",
+                capabilities=frozenset({Capability.TOOLS}),
+            )
+
+        def list_tools(self):
+            return [
+                {
+                    "name": "ping_grid",
+                    "description": "Ping the dummy extension",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {"val": {"type": "integer"}},
+                    },
+                }
+            ]
+
+        def call_tool(self, tool_name: str, arguments: dict):
+            return {"echo": arguments.get("val", 0), "tool": tool_name}
+
+    reg = ExtensionRegistry()
+    ctx = ExtensionContext(data_dir=tmp_path, config={})
+    reg.register(_DummyToolExt(), ctx)
+    try:
+        full_name = make_extension_tool_name("auto_ext", "ping_grid")
+        assert UNIFIED_TOOLS.has(full_name)
+        out = json.loads(UNIFIED_TOOLS.dispatch(full_name, {"val": 7}, ToolContext(db="CORE")))
+        assert out == {"extension": "auto_ext", "tool": "ping_grid", "result": {"echo": 7, "tool": "ping_grid"}}
+    finally:
+        reg.shutdown_all()
+    assert not UNIFIED_TOOLS.has(full_name)
