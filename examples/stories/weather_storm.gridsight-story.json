@@ -1,0 +1,317 @@
+{
+  "format": "gridsight.story",
+  "version": 2,
+  "story": {
+    "name": "Weather & Extreme-Event Storm Walkthrough",
+    "description": "Interactive 7-chapter walkthrough of GridSight's generic gridsight-weather extension: opt-in default baseline, 0 \u00b0C / 32 \u00b0F freezing-front choropleth, 5-minute IEM Historical NEXRAD storm radar, cumulative snowfall + animated wind streamlines (2021 Texas Winter Storm Uri), translucent cloud-cover shadow & solar GHI overlays, 2024 PNW/Lane County freezing-rain ice storm, and privacy-preserving distribution load-density mesh comparison.",
+    "guiding_prompt": "You are guiding an operator or automated verifier through GridSight's generic Weather & Storm extension (gridsight-weather). Emphasize that weather layers are strictly opt-in (OFF by default) so standard bulk-grid scenarios stay uncluttered, that raw weather observations are cached losslessly in UTC Hive-partitioned Parquet under ext_weather.*, and that the same spatial mesh supports both meteorological variables (snowfall, freezing rain, temperature with 0 \u00b0C / 32 \u00b0F front, wind gusts, cloud cover shadow, solar GHI) and privacy-preserving distribution load density."
+  },
+  "steps": [
+    {
+      "sort_order": 1,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Weather and storm overlays are strictly opt-in and OFF by default so standard bulk-system scenarios stay uncluttered. Open 'Weather & Storm' from the Tools sidebar \u2014 or advance to the next chapter \u2014 to activate the weather layers.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "List cached weather regions and built-in historical storm presets.",
+        "What DuckDB tables does the gridsight-weather extension register?"
+      ],
+      "perspective": {
+        "name": "1. Baseline Grid View (Weather Off)",
+        "description": "Default GridSight map with all weather and storm overlays disabled.",
+        "config": {
+          "version": 1,
+          "view": {
+            "latitude": 31.4,
+            "longitude": -98.8,
+            "zoom": 5.5,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "basemap": "dark-matter",
+          "scenario": {
+            "project": "",
+            "scenario": ""
+          },
+          "weather": null
+        }
+      }
+    },
+    {
+      "sort_order": 2,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Activate the 2021 Texas Winter Storm Uri mesh choropleth showing 2m air temperature (\u00b0C). Cells straddling the 0 \u00b0C / 32 \u00b0F freezing front are highlighted with a crisp cyan contour as the arctic air mass sweeps south across ERCOT.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Query ext_weather.event_cumulative for the lowest temperatures recorded in tx_uri_2021.",
+        "How many consecutive freezing hours occurred across central Texas during Uri?"
+      ],
+      "perspective": {
+        "name": "2. Temperature & 0 \u00b0C / 32 \u00b0F Freezing Front",
+        "description": "Winter Storm Uri mesh choropleth highlighting the 0 \u00b0C / 32 \u00b0F freezing front.",
+        "config": {
+          "version": 1,
+          "view": {
+            "latitude": 31.4,
+            "longitude": -98.8,
+            "zoom": 5.5,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "basemap": "dark-matter",
+          "scenario": {
+            "project": "",
+            "scenario": ""
+          },
+          "weather": {
+            "panelOpen": true,
+            "activePreset": "tx_uri_2021",
+            "weatherRegion": "tx_uri_2021",
+            "weatherVariable": "temp_c",
+            "radarEnabled": false,
+            "radarOpacity": 0.65,
+            "choroplethEnabled": true,
+            "choroplethOpacity": 0.55,
+            "choroplethExtruded": false,
+            "windStreamlinesEnabled": false,
+            "cumulativeWindowStart": "2021-02-12",
+            "meshResolution": 5,
+            "overrideTimestampUtc": "2021-02-15T12:00:00Z"
+          }
+        }
+      }
+    },
+    {
+      "sort_order": 3,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Enable the Historical NEXRAD Storm Radar layer, quantized to 5-minute UTC steps (1995\u2013present) from Iowa Environmental Mesonet WMS tiles and rendered beneath GridSight's transmission and distribution vector layers.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "How does the NEXRAD radar layer stay synchronized with GridSight's timeline clock?",
+        "Adjust radar opacity to inspect the storm band over Houston and Austin."
+      ],
+      "perspective": {
+        "name": "3. Historical NEXRAD Storm Radar Playback",
+        "description": "5-minute UTC IEM Historical NEXRAD composite reflectivity beneath grid layers.",
+        "config": {
+          "version": 1,
+          "view": {
+            "latitude": 31.4,
+            "longitude": -98.8,
+            "zoom": 5.5,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "basemap": "dark-matter",
+          "scenario": {
+            "project": "",
+            "scenario": ""
+          },
+          "weather": {
+            "panelOpen": true,
+            "activePreset": "tx_uri_2021",
+            "weatherRegion": "tx_uri_2021",
+            "weatherVariable": "temp_c",
+            "radarEnabled": true,
+            "radarOpacity": 0.72,
+            "choroplethEnabled": false,
+            "choroplethOpacity": 0.55,
+            "choroplethExtruded": false,
+            "windStreamlinesEnabled": false,
+            "cumulativeWindowStart": "2021-02-12",
+            "meshResolution": 5,
+            "overrideTimestampUtc": "2021-02-15T12:00:00Z"
+          }
+        }
+      }
+    },
+    {
+      "sort_order": 4,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Combine all three storm layers for full Winter Storm Uri situational awareness: IEM NEXRAD radar, running cumulative snowfall computed via DuckDB window functions in ext_weather.event_cumulative, and animated wind streamlines driven by u10_ms and v10_ms.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Which cells accumulated the highest cumulative snowfall and peak wind gusts in tx_uri_2021?",
+        "Compare wind gusts against 100m hub-height wind speeds in ext_weather.hourly."
+      ],
+      "perspective": {
+        "name": "4. Cumulative Snowfall & Wind Streamlines",
+        "description": "Running cumulative snowfall (cm) with animated u10/v10 wind streamlines during Uri.",
+        "config": {
+          "version": 1,
+          "view": {
+            "latitude": 31.4,
+            "longitude": -98.8,
+            "zoom": 5.5,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "basemap": "dark-matter",
+          "scenario": {
+            "project": "",
+            "scenario": ""
+          },
+          "weather": {
+            "panelOpen": true,
+            "activePreset": "tx_uri_2021",
+            "weatherRegion": "tx_uri_2021",
+            "weatherVariable": "cum_snowfall_cm",
+            "radarEnabled": true,
+            "radarOpacity": 0.6,
+            "choroplethEnabled": true,
+            "choroplethOpacity": 0.55,
+            "choroplethExtruded": false,
+            "windStreamlinesEnabled": true,
+            "cumulativeWindowStart": "2021-02-12",
+            "meshResolution": 5,
+            "overrideTimestampUtc": "2021-02-15T18:00:00Z"
+          }
+        }
+      }
+    },
+    {
+      "sort_order": 5,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Switch the choropleth variable to Cloud Cover (Shadow Overlay) or Solar Irradiance (GHI) to visualize partly-cloudy sky conditions over solar plants or high-rooftop-PV distribution feeders \u2014 ideal for comparing modeled solar output against actual weather.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Switch from cloud_cover_pct to ghi_w_m2 to compare peak afternoon irradiance.",
+        "Show hourly cloud cover and GHI from ext_weather.hourly for pnw_heat_2021."
+      ],
+      "perspective": {
+        "name": "5. Cloud Cover Shadow & Solar GHI Overlay",
+        "description": "Translucent cloud-cover shadow overlay for solar PV & irradiance analysis.",
+        "config": {
+          "version": 1,
+          "view": {
+            "latitude": 45.2,
+            "longitude": -121.8,
+            "zoom": 6.2,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "basemap": "dark-matter",
+          "scenario": {
+            "project": "",
+            "scenario": ""
+          },
+          "weather": {
+            "panelOpen": true,
+            "activePreset": "pnw_heat_2021",
+            "weatherRegion": "pnw_heat_2021",
+            "weatherVariable": "cloud_cover_pct",
+            "radarEnabled": false,
+            "radarOpacity": 0.65,
+            "choroplethEnabled": true,
+            "choroplethOpacity": 0.65,
+            "choroplethExtruded": false,
+            "windStreamlinesEnabled": false,
+            "cumulativeWindowStart": "2021-06-25",
+            "meshResolution": 5,
+            "overrideTimestampUtc": "2021-06-28T22:00:00Z"
+          }
+        }
+      }
+    },
+    {
+      "sort_order": 6,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Fly to Eugene / Lane County, Oregon for the January 2024 ice storm. The choropleth tracks cumulative freezing rain (mm) alongside IEM NEXRAD radar and cold northeasterly wind streamlines anchored on KEUG ASOS + Open-Meteo irradiance.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Fetch combined KEUG ASOS + Open-Meteo hourly data for January 2024.",
+        "Which Lane County mesh cells saw the heaviest freezing rain accumulation?"
+      ],
+      "perspective": {
+        "name": "6. 2024 PNW / Lane County Ice Storm",
+        "description": "Freezing rain accumulation and wind streamlines over Lane County, OR (KEUG).",
+        "config": {
+          "version": 1,
+          "view": {
+            "latitude": 44.12,
+            "longitude": -123.08,
+            "zoom": 8.4,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "basemap": "dark-matter",
+          "scenario": {
+            "project": "",
+            "scenario": ""
+          },
+          "weather": {
+            "panelOpen": true,
+            "activePreset": "pnw_ice_2024",
+            "weatherRegion": "pnw_ice_2024",
+            "weatherVariable": "cum_freezing_rain_mm",
+            "radarEnabled": true,
+            "radarOpacity": 0.6,
+            "choroplethEnabled": true,
+            "choroplethOpacity": 0.58,
+            "choroplethExtruded": false,
+            "windStreamlinesEnabled": true,
+            "cumulativeWindowStart": "2024-01-12",
+            "meshResolution": 6,
+            "overrideTimestampUtc": "2024-01-14T15:00:00Z"
+          }
+        }
+      }
+    },
+    {
+      "sort_order": 7,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Finally, switch the choropleth to Distribution Load Density (kW/km\u00b2) using the exact same spatial mesh cells produced by aggregate_load_to_mesh. Operators can compare local ice/temperature stress directly against aggregated load density without ever exposing individual customer addresses.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "How does aggregate_load_to_mesh protect customer privacy?",
+        "Join ext_weather.event_cumulative with ext_weather.load_mesh to rank high-load cells under heavy ice risk."
+      ],
+      "perspective": {
+        "name": "7. Distribution Load-Density Mesh Comparison",
+        "description": "Privacy-preserving load density (kW/km\u00b2) over the exact same Lane County weather mesh.",
+        "config": {
+          "version": 1,
+          "view": {
+            "latitude": 44.12,
+            "longitude": -123.08,
+            "zoom": 8.4,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "basemap": "dark-matter",
+          "scenario": {
+            "project": "",
+            "scenario": ""
+          },
+          "weather": {
+            "panelOpen": true,
+            "activePreset": "pnw_ice_2024",
+            "weatherRegion": "pnw_ice_2024",
+            "weatherVariable": "load_kw_per_km2",
+            "radarEnabled": false,
+            "radarOpacity": 0.65,
+            "choroplethEnabled": true,
+            "choroplethOpacity": 0.65,
+            "choroplethExtruded": true,
+            "windStreamlinesEnabled": false,
+            "cumulativeWindowStart": "2024-01-12",
+            "meshResolution": 6,
+            "overrideTimestampUtc": "2024-01-14T15:00:00Z"
+          }
+        }
+      }
+    }
+  ],
+  "requirements": {
+    "extensions": [],
+    "scenarios": [],
+    "layers": []
+  }
+}

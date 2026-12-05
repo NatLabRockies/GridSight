@@ -12,7 +12,15 @@ import OpenInFullIcon from "@mui/icons-material/OpenInFull";
 import CloseFullscreenIcon from "@mui/icons-material/CloseFullscreen";
 import AccountTreeIcon from "@mui/icons-material/AccountTree";
 import { useTheme } from "@mui/material/styles";
-import { callExtensionTool, fetchExtensionPanelHtml } from "../../lib/loaders.js";
+import {
+  callExtensionTool,
+  deleteExtensionCredential,
+  fetchExtensionCredentials,
+  fetchExtensionPanelHtml,
+  saveExtensionCredentials,
+  summarizeWithDefaultAgent,
+  uploadExtensionSpecFile,
+} from "../../lib/loaders.js";
 
 /**
  * Domain-agnostic host for extension-contributed `Capability.UI_PANELS` widgets.
@@ -40,11 +48,112 @@ export default function ExtensionPanelHost({
 }) {
   const theme = useTheme();
   const iframeRef = useRef(null);
+  const folderInputRef = useRef(null);
+  const pickedFilesRef = useRef({});
+  const pendingPickRef = useRef(null);
   const [html, setHtml] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
-  const [expanded, setExpanded] = useState(false);
+  const defaultFullscreen =
+    panel?.placement === "fullscreen" || panel?.placement === "page";
+  const [expanded, setExpanded] = useState(defaultFullscreen);
   const [reloadTick, setReloadTick] = useState(0);
+
+  useEffect(() => {
+    setExpanded(
+      panel?.placement === "fullscreen" || panel?.placement === "page",
+    );
+    pickedFilesRef.current = {};
+    pendingPickRef.current = null;
+  }, [panel?.extension, panel?.name, panel?.placement]);
+
+  // Ensure native folder-selection attributes are set imperatively on the parent-window <input>
+  useEffect(() => {
+    const el = folderInputRef.current;
+    if (!el) return;
+    el.webkitdirectory = true;
+    el.directory = true;
+    el.setAttribute("webkitdirectory", "");
+    el.setAttribute("directory", "");
+  }, [panel]);
+
+  // Handle native folder chooser completion or cancellation in the non-sandboxed parent window
+  useEffect(() => {
+    const el = folderInputRef.current;
+    if (!el) return;
+    const finishPick = (cancelled) => {
+      const pending = pendingPickRef.current;
+      if (!pending) return;
+      pendingPickRef.current = null;
+      const { requestId, specName, acceptExts, win } = pending;
+      if (cancelled) {
+        el.value = "";
+        try {
+          win.postMessage(
+            {
+              type: "gridsight:pickResult",
+              requestId,
+              result: { cancelled: true, specName, fileCount: 0, totalBytes: 0, folderName: "" },
+              error: null,
+            },
+            "*",
+          );
+        } catch {
+          // ignore detached iframe
+        }
+        return;
+      }
+      const rawFiles = Array.from(el.files || []);
+      const allowed =
+        Array.isArray(acceptExts) && acceptExts.length > 0
+          ? acceptExts.map((e) => String(e).toLowerCase())
+          : [".parquet", ".pq", ".geoparquet", ".csv", ".tsv", ".txt"];
+      const filtered = rawFiles.filter((f) => {
+        const lower = (f.name || "").toLowerCase();
+        return allowed.some((ext) => lower.endsWith(ext));
+      });
+      if (filtered.length > 0) {
+        pickedFilesRef.current[specName] = filtered;
+      } else {
+        delete pickedFilesRef.current[specName];
+      }
+      const totalBytes = filtered.reduce((acc, f) => acc + (f.size || 0), 0);
+      const firstRel = (filtered[0]?.webkitRelativePath || rawFiles[0]?.webkitRelativePath || "");
+      const folderName = firstRel.includes("/") ? firstRel.split("/")[0] : "";
+      el.value = "";
+      try {
+        win.postMessage(
+          {
+            type: "gridsight:pickResult",
+            requestId,
+            result: {
+              cancelled: false,
+              specName,
+              mode: "folder",
+              folderName,
+              fileCount: filtered.length,
+              totalScanned: rawFiles.length,
+              totalBytes,
+              sampleNames: filtered.slice(0, 5).map((f) => f.webkitRelativePath || f.name),
+            },
+            error: null,
+          },
+          "*",
+        );
+      } catch {
+        // ignore detached iframe
+      }
+    };
+
+    const onChange = () => finishPick(false);
+    const onCancel = () => finishPick(true);
+    el.addEventListener("change", onChange);
+    el.addEventListener("cancel", onCancel);
+    return () => {
+      el.removeEventListener("change", onChange);
+      el.removeEventListener("cancel", onCancel);
+    };
+  }, [panel]);
 
   const selectedEntity = useMemo(() => {
     const feat = interactionState?.feature;
@@ -177,6 +286,254 @@ export default function ExtensionPanelHost({
             "*",
           );
         }
+        return;
+      }
+
+      if (msg.type === "gridsight:getCredentials") {
+        const reqId = msg.requestId;
+        try {
+          const result = await fetchExtensionCredentials(panel.extension);
+          win.postMessage(
+            { type: "gridsight:credentialsResult", requestId: reqId, result, error: null },
+            "*",
+          );
+        } catch (err) {
+          win.postMessage(
+            {
+              type: "gridsight:credentialsResult",
+              requestId: reqId,
+              result: null,
+              error: err?.message || String(err),
+            },
+            "*",
+          );
+        }
+        return;
+      }
+
+      if (msg.type === "gridsight:saveCredentials") {
+        const reqId = msg.requestId;
+        try {
+          const result = await saveExtensionCredentials(panel.extension, msg.values || {});
+          win.postMessage(
+            { type: "gridsight:credentialsResult", requestId: reqId, result, error: null },
+            "*",
+          );
+        } catch (err) {
+          win.postMessage(
+            {
+              type: "gridsight:credentialsResult",
+              requestId: reqId,
+              result: null,
+              error: err?.message || String(err),
+            },
+            "*",
+          );
+        }
+        return;
+      }
+
+      if (msg.type === "gridsight:deleteCredential") {
+        const reqId = msg.requestId;
+        try {
+          const result = await deleteExtensionCredential(panel.extension, msg.envVar);
+          win.postMessage(
+            { type: "gridsight:credentialsResult", requestId: reqId, result, error: null },
+            "*",
+          );
+        } catch (err) {
+          win.postMessage(
+            {
+              type: "gridsight:credentialsResult",
+              requestId: reqId,
+              result: null,
+              error: err?.message || String(err),
+            },
+            "*",
+          );
+        }
+        return;
+      }
+
+      if (msg.type === "gridsight:summarize") {
+        const reqId = msg.requestId;
+        try {
+          const result = await summarizeWithDefaultAgent(msg.prompt || "", {
+            activeExtensions: panel.extension ? [panel.extension] : [],
+            activeProject: scenarioState?.project || "",
+          });
+          win.postMessage(
+            {
+              type: "gridsight:summaryResult",
+              requestId: reqId,
+              result,
+              error: result?.error || null,
+            },
+            "*",
+          );
+        } catch (err) {
+          win.postMessage(
+            {
+              type: "gridsight:summaryResult",
+              requestId: reqId,
+              result: null,
+              error: err?.message || String(err),
+            },
+            "*",
+          );
+        }
+        return;
+      }
+
+      if (msg.type === "gridsight:pickFolder") {
+        const reqId = msg.requestId;
+        const specName = String(msg.specName || "default");
+        const el = folderInputRef.current;
+        if (!el) {
+          win.postMessage(
+            {
+              type: "gridsight:pickResult",
+              requestId: reqId,
+              result: null,
+              error: "Host folder picker is not mounted.",
+            },
+            "*",
+          );
+          return;
+        }
+        el.webkitdirectory = true;
+        el.directory = true;
+        el.setAttribute("webkitdirectory", "");
+        el.setAttribute("directory", "");
+        el.value = "";
+        pendingPickRef.current = {
+          requestId: reqId,
+          specName,
+          acceptExts: Array.isArray(msg.acceptExtensions) ? msg.acceptExtensions : null,
+          win,
+        };
+        // Must be called synchronously before any await to preserve user activation
+        el.click();
+        return;
+      }
+
+      if (msg.type === "gridsight:clearPickedFiles") {
+        const specName = String(msg.specName || "default");
+        delete pickedFilesRef.current[specName];
+        return;
+      }
+
+      if (msg.type === "gridsight:uploadPickedFiles") {
+        const reqId = msg.requestId;
+        const targetExt = msg.extension || panel.extension;
+        const specName = String(msg.specName || "");
+        const fileGroup = msg.fileGroup || "file";
+        const formFields = { ...(msg.formFields || {}) };
+        const picked = pickedFilesRef.current[specName] || [];
+        if (picked.length === 0) {
+          win.postMessage(
+            {
+              type: "gridsight:uploadResult",
+              requestId: reqId,
+              result: null,
+              error: "No folder files are currently selected. Choose a folder first.",
+            },
+            "*",
+          );
+          return;
+        }
+        try {
+          const relPaths = picked.map((f, idx) => f.webkitRelativePath || f.name || `part_${idx}.parquet`);
+          formFields.relative_paths = JSON.stringify(relPaths);
+          const prepared = picked.map((f, idx) => ({
+            file: f,
+            fileName: relPaths[idx],
+          }));
+          const result = await uploadExtensionSpecFile(targetExt, specName, {
+            fileGroup,
+            files: prepared,
+            formFields,
+          });
+          win.postMessage(
+            {
+              type: "gridsight:uploadResult",
+              requestId: reqId,
+              result,
+              error: null,
+            },
+            "*",
+          );
+        } catch (err) {
+          win.postMessage(
+            {
+              type: "gridsight:uploadResult",
+              requestId: reqId,
+              result: null,
+              error: err?.message || String(err),
+            },
+            "*",
+          );
+        }
+        return;
+      }
+
+      if (msg.type === "gridsight:uploadFile") {
+        const reqId = msg.requestId;
+        const targetExt = msg.extension || panel.extension;
+        const specName = msg.specName;
+        const fileGroup = msg.fileGroup || "file";
+        const formFields = { ...(msg.formFields || {}) };
+        try {
+          let result;
+          if (Array.isArray(msg.files) && msg.files.length > 0) {
+            const relPaths = msg.files.map(
+              (item, idx) => item.relativePath || item.fileName || `part_${idx}.parquet`,
+            );
+            if (relPaths.some((p) => p.includes("/"))) {
+              formFields.relative_paths = JSON.stringify(relPaths);
+            }
+            const prepared = msg.files.map((item, idx) => ({
+              file: new Blob([item.fileBytes], {
+                type: item.fileType || "application/octet-stream",
+              }),
+              fileName: relPaths[idx],
+            }));
+            result = await uploadExtensionSpecFile(targetExt, specName, {
+              fileGroup,
+              files: prepared,
+              formFields,
+            });
+          } else {
+            const fileName = msg.fileName || "upload.csv";
+            const fileType = msg.fileType || "application/octet-stream";
+            const blob = new Blob([msg.fileBytes], { type: fileType });
+            result = await uploadExtensionSpecFile(targetExt, specName, {
+              fileGroup,
+              file: blob,
+              fileName,
+              formFields,
+            });
+          }
+          win.postMessage(
+            {
+              type: "gridsight:uploadResult",
+              requestId: reqId,
+              result,
+              error: null,
+            },
+            "*",
+          );
+        } catch (err) {
+          win.postMessage(
+            {
+              type: "gridsight:uploadResult",
+              requestId: reqId,
+              result: null,
+              error: err?.message || String(err),
+            },
+            "*",
+          );
+        }
       }
     };
 
@@ -186,24 +543,33 @@ export default function ExtensionPanelHost({
 
   if (!panel) return null;
 
-  const width = expanded ? "min(92vw, 1280px)" : Math.min(panel.default_width || 780, 960);
-  const height = expanded ? "min(80vh, 760px)" : Math.min(panel.default_height || 460, 620);
+  const isFullscreen =
+    (panel.placement === "fullscreen" || panel.placement === "page") && expanded;
+  const width = isFullscreen
+    ? "100vw"
+    : expanded
+      ? "min(92vw, 1280px)"
+      : Math.min(panel.default_width || 780, 960);
+  const height = isFullscreen
+    ? "100vh"
+    : expanded
+      ? "min(80vh, 760px)"
+      : Math.min(panel.default_height || 460, 620);
 
   return (
     <Paper
-      elevation={10}
+      elevation={isFullscreen ? 0 : 10}
       sx={{
         position: "fixed",
-        right: 16,
-        bottom: 92,
+        ...(isFullscreen
+          ? { inset: 0, zIndex: 1300, borderRadius: 0 }
+          : { right: 16, bottom: 92, zIndex: 1250, borderRadius: 2 }),
         width,
         height,
-        zIndex: 1250,
         display: "flex",
         flexDirection: "column",
         overflow: "hidden",
-        borderRadius: 2,
-        border: 1,
+        border: isFullscreen ? 0 : 1,
         borderColor: "divider",
         bgcolor: "background.paper",
       }}
@@ -249,6 +615,15 @@ export default function ExtensionPanelHost({
       </Box>
 
       <Box sx={{ flex: 1, position: "relative", minHeight: 0 }}>
+        {/* Parent-window folder input (non-sandboxed) so webkitdirectory works reliably across browsers */}
+        <input
+          ref={folderInputRef}
+          type="file"
+          multiple
+          tabIndex={-1}
+          aria-hidden="true"
+          style={{ display: "none" }}
+        />
         {loading && (
           <Box
             sx={{

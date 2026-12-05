@@ -7,6 +7,7 @@ import ListItemButton from "@mui/material/ListItemButton";
 import ListItemIcon from "@mui/material/ListItemIcon";
 import ListItemText from "@mui/material/ListItemText";
 import PaletteIcon from "@mui/icons-material/Palette";
+import CloudOutlinedIcon from "@mui/icons-material/CloudOutlined";
 import HubIcon from "@mui/icons-material/Hub";
 import TuneOutlinedIcon from "@mui/icons-material/TuneOutlined";
 import ExtensionOutlinedIcon from "@mui/icons-material/ExtensionOutlined";
@@ -33,6 +34,8 @@ export default function SidebarToolsList({
   showLabels,
   colorPanelOpen,
   onColorPaletteClick,
+  weatherPanelOpen,
+  onWeatherPanelClick,
   onGraphClick,
   openKey,
   onSettingsSectionClick,
@@ -71,6 +74,17 @@ export default function SidebarToolsList({
             {showLabels && <ListItemText primary="Color Palettes" />}
           </ListItemButton>
         </ListItem>
+
+        {onWeatherPanelClick && (
+          <ListItem disablePadding>
+            <ListItemButton onClick={onWeatherPanelClick}>
+              <ListItemIcon sx={{ minWidth: showLabels ? 56 : "auto", opacity: weatherPanelOpen ? 1 : 0.5 }}>
+                <CloudOutlinedIcon />
+              </ListItemIcon>
+              {showLabels && <ListItemText primary="Weather & Storm" />}
+            </ListItemButton>
+          </ListItem>
+        )}
 
         {onGraphClick && (
           <ListItem disablePadding>

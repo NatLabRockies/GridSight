@@ -84,10 +84,16 @@ class ExtensionRegistry:
                     )
                     continue
 
-                ext_context = replace(
-                    context,
-                    config=_resolve_extension_config(manifest.name, context.config),
-                )
+                ext_cfg = _resolve_extension_config(manifest.name, context.config)
+                creds_specs = getattr(manifest, "credentials", None) or []
+                if creds_specs and getattr(context, "data_dir", None):
+                    from lib.secrets import ExtensionSecretStore
+
+                    ext_cfg = dict(ext_cfg)
+                    ext_cfg["credentials"] = ExtensionSecretStore(context.data_dir).resolve_for_extension(
+                        manifest.name, creds_specs
+                    )
+                ext_context = replace(context, config=ext_cfg)
                 ext.on_startup(ext_context)
                 self._extensions[manifest.name] = ext
                 self._manifests[manifest.name] = manifest
@@ -114,10 +120,16 @@ class ExtensionRegistry:
         if manifest.name in self._extensions:
             logger.warning("Extension %r already registered; ignoring", manifest.name)
             return
-        ext_context = replace(
-            context,
-            config=_resolve_extension_config(manifest.name, context.config),
-        )
+        ext_cfg = _resolve_extension_config(manifest.name, context.config)
+        creds_specs = getattr(manifest, "credentials", None) or []
+        if creds_specs and getattr(context, "data_dir", None):
+            from lib.secrets import ExtensionSecretStore
+
+            ext_cfg = dict(ext_cfg)
+            ext_cfg["credentials"] = ExtensionSecretStore(context.data_dir).resolve_for_extension(
+                manifest.name, creds_specs
+            )
+        ext_context = replace(context, config=ext_cfg)
         ext.on_startup(ext_context)
         self._extensions[manifest.name] = ext
         self._manifests[manifest.name] = manifest

@@ -1683,4 +1683,244 @@ export async function callExtensionTool(extName, toolName, args = {}) {
   );
 }
 
+/**
+ * Upload one or more files (Blob / File) to an extension's `Capability.FILE_UPLOAD` spec
+ * and poll `/api/extensions/upload-jobs/{job_id}` until completion.
+ *
+ * @param {string} extName
+ * @param {string} specName
+ * @param {{
+ *   fileGroup?: string,
+ *   file?: Blob|File,
+ *   fileName?: string,
+ *   files?: Array<{ file: Blob|File, fileName?: string }>,
+ *   formFields?: Record<string, any>,
+ *   onProgress?: (status: string) => void
+ * }} opts
+ */
+export async function uploadExtensionSpecFile(
+  extName,
+  specName,
+  { fileGroup = 'file', file, fileName, files, formFields = {}, onProgress } = {},
+) {
+  const form = new FormData();
+  if (Array.isArray(files) && files.length > 0) {
+    for (let i = 0; i < files.length; i += 1) {
+      const item = files[i];
+      const blob = item.file || item;
+      const resolvedName = item.fileName || blob?.name || `part_${i}.parquet`;
+      form.append(fileGroup, blob, resolvedName);
+    }
+  } else if (file) {
+    const resolvedName = fileName || file?.name || 'upload.bin';
+    form.append(fileGroup, file, resolvedName);
+  }
+  for (const [k, v] of Object.entries(formFields || {})) {
+    if (v !== undefined && v !== null) {
+      form.append(k, String(v));
+    }
+  }
+
+  const startResp = await apiFetch(
+    `/api/extensions/${encodeURIComponent(extName)}/upload/${encodeURIComponent(specName)}`,
+    {
+      method: 'POST',
+      name: 'uploadExtensionSpecFile',
+      body: form,
+    },
+  );
+  const jobId = startResp?.job_id || startResp?.data?.job_id;
+  if (!jobId) {
+    return startResp;
+  }
+
+  const deadline = Date.now() + 10 * 60 * 1000;
+  while (Date.now() < deadline) {
+    const poll = await apiFetch(
+      `/api/extensions/upload-jobs/${encodeURIComponent(jobId)}`,
+      {
+        name: 'pollExtensionUploadJob',
+        cache: 'no-store',
+      },
+    );
+    const job = poll?.data ?? poll;
+    onProgress?.(job?.status || 'running');
+    if (job?.status === 'success') {
+      return job?.result ?? job;
+    }
+    if (job?.status === 'error') {
+      throw new Error(job?.error || job?.result?.error || 'Upload failed');
+    }
+    await new Promise((r) => setTimeout(r, 350));
+  }
+  throw new Error('Upload timed out waiting for server job completion');
+}
+
+// ── Extension Credentials (OS Keychain / Secret Store) ───────────────────────
+
+export async function fetchExtensionCredentials(extName = '') {
+  const resp = await apiFetch('/api/extensions/credentials', {
+    name: 'fetchExtensionCredentials',
+    cache: 'no-store',
+  });
+  const list = resp?.extensions ?? resp?.data?.extensions ?? [];
+  if (extName) {
+    return list.find((e) => e.extension === extName) || null;
+  }
+  return list;
+}
+
+export async function saveExtensionCredentials(extName, values) {
+  return apiFetch(
+    `/api/extensions/${encodeURIComponent(extName)}/credentials`,
+    {
+      method: 'PUT',
+      name: 'saveExtensionCredentials',
+      body: { values },
+    },
+  );
+}
+
+export async function deleteExtensionCredential(extName, envVar) {
+  return apiFetch(
+    `/api/extensions/${encodeURIComponent(extName)}/credentials/${encodeURIComponent(envVar)}`,
+    {
+      method: 'DELETE',
+      name: 'deleteExtensionCredential',
+    },
+  );
+}
+
+async function resolveDefaultAgentModel() {
+  // 1. Respect the user's persisted Atlas Chat selection ("provider::model")
+  try {
+    const saved = localStorage.getItem('gridsight-chat-model') || '';
+    if (saved.includes('::')) {
+      const [provider, model] = saved.split('::', 2);
+      if (provider && model) return { provider, model };
+    }
+  } catch {
+    // ignore storage access errors
+  }
+
+  // 2. Fall back to backend default provider/model from /api/chat/config
+  try {
+    const cfg = await apiFetch('/api/chat/config', { name: 'fetchChatConfig', cache: 'no-store' });
+    if (cfg?.enabled === false) {
+      return { disabled: true, reason: cfg.disabled_reason || 'AI is disabled.' };
+    }
+    if (cfg?.default_provider && cfg?.default_model) {
+      return { provider: cfg.default_provider, model: cfg.default_model };
+    }
+  } catch {
+    // ignore
+  }
+
+  // 3. Fall back to the first available provider/model from /api/chat/models
+  try {
+    const resp = await apiFetch('/api/chat/models', { name: 'fetchChatModels', cache: 'no-store' });
+    const groups = resp?.providers ?? resp?.data?.providers ?? [];
+    for (const g of groups) {
+      if (g?.id && Array.isArray(g.models) && g.models.length > 0) {
+        const first = g.models[0];
+        const modelId = typeof first === 'string' ? first : (first?.id || first?.name || '');
+        if (modelId) return { provider: g.id, model: modelId };
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  return { provider: null, model: null };
+}
+
+/**
+ * Ask GridSight's default configured AI agent for a concise plain-English
+ * summary / troubleshooting diagnosis (used by extension UI panels).
+ *
+ * Streams SSE events from `/api/chat` with `reasoning_effort: "none"` and
+ * returns `{ summary, error, unconfigured? }`.
+ */
+export async function summarizeWithDefaultAgent(
+  prompt,
+  { activeExtensions = [], activeProject = '' } = {},
+) {
+  const resolved = await resolveDefaultAgentModel();
+  if (resolved.disabled) {
+    return { summary: '', error: null, unconfigured: true, reason: resolved.reason };
+  }
+  if (!resolved.provider || !resolved.model) {
+    return {
+      summary: '',
+      error: null,
+      unconfigured: true,
+      reason: 'No AI model selected yet. Open GridSight Chat (bottom-right) and pick a model from its dropdown.',
+    };
+  }
+
+  const convId = `panel-summary-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const resp = await apiFetch('/api/chat', {
+    method: 'POST',
+    name: 'summarizeWithDefaultAgent',
+    responseType: 'response',
+    body: {
+      message: prompt,
+      conversation_id: convId,
+      provider: resolved.provider,
+      model: resolved.model,
+      active_extensions: activeExtensions,
+      active_project: activeProject || null,
+      reasoning_effort: 'none',
+      think: false,
+      max_rounds: 1,
+      extra_instructions:
+        'Provide a concise 2-4 sentence plain-English summary of this data ingestion or API connector output. ' +
+        'Do not call any tools. If there is an error, explain the root cause clearly and give the exact next step to fix it.',
+    },
+  });
+
+  const reader = resp.body?.getReader?.();
+  if (!reader) {
+    return { summary: '', error: 'Streaming response unavailable' };
+  }
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let text = '';
+  let errMsg = null;
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split('\n');
+    buffer = lines.pop() || '';
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line.startsWith('data:')) continue;
+      const payload = line.slice(5).trim();
+      if (!payload) continue;
+      try {
+        const evt = JSON.parse(payload);
+        if (evt.type === 'token' && typeof evt.content === 'string') {
+          text += evt.content;
+        } else if (evt.type === 'error' && evt.message) {
+          errMsg = evt.message;
+        }
+      } catch {
+        // ignore non-JSON keepalive lines
+      }
+    }
+  }
+  // Clean up ephemeral summary conversation asynchronously
+  apiFetch(`/api/chat/${encodeURIComponent(convId)}`, {
+    method: 'DELETE',
+    name: 'clearPanelSummaryChat',
+  }).catch(() => {});
+
+  return { summary: text.trim(), error: errMsg };
+}
+
+
+
+
 

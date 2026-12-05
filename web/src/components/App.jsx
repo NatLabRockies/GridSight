@@ -48,6 +48,7 @@ import ViewportDebugHUD from "./shell/ViewportDebugHUD.jsx";
 import SidebarHeader from "./shell/sidebar/SidebarHeader.jsx";
 import ExtensionsSection from "./shell/sidebar/ExtensionsSection.jsx";
 import SidebarToolsList from "./shell/sidebar/SidebarToolsList.jsx";
+import WeatherControlsPanel from "./panels/WeatherControlsPanel.jsx";
 import LegacyLegend from "./shell/LegacyLegend.jsx";
 import FloatingActionButtons from "./shell/FloatingActionButtons.jsx";
 
@@ -71,8 +72,22 @@ import {
   createStory,
   addStoryStep,
   invalidateCachePrefix,
+  queryExtension,
 } from "../lib/loaders.js";
 import { captureViewState, applyViewState } from "../lib/viewState.js";
+import {
+  DEFAULT_WEATHER_STATE,
+  WEATHER_PRESETS,
+  normalizeWeatherConfig,
+  buildStormTimestamps,
+  getNexradRegionBbox,
+  getNexradFrameSize,
+  getCachedNexradBitmap,
+  loadNexradFrameBitmap,
+  buildFastNexradBitmapLayer,
+  buildWeatherChoroplethLayer,
+  buildWeatherWindLayer,
+} from "../lib/weatherLayers.js";
 import { decodeCompareSlotParam, normalizeTileConfig } from "../lib/compareStyling.js";
 import { buildTileTreePreset, splitLeaf } from "../lib/compareTiling.js";
 import { TimeseriesBuffer } from "../lib/TimeseriesBuffer.js";
@@ -201,6 +216,15 @@ export function App() {
   compareOpenRef.current = compareOpen;
   const compareConfigRef = useRef(null);
   compareConfigRef.current = compareConfig;
+  const [weatherState, setWeatherState] = useState(() => ({ ...DEFAULT_WEATHER_STATE }));
+  const weatherStateRef = useRef(weatherState);
+  weatherStateRef.current = weatherState;
+  const [weatherFrame, setWeatherFrame] = useState({ features: [], wind_vectors: [], timestamps: [], timestamp_utc: '' });
+  const [nexradFrame, setNexradFrame] = useState({ image: null, bounds: null, ts: '' });
+  const [weatherCaches, setWeatherCaches] = useState([]);
+  const [nexradCachedTiles, setNexradCachedTiles] = useState(0);
+  const [weatherLoading, setWeatherLoading] = useState(false);
+  const [windPhase, setWindPhase] = useState(0);
   const isDisplay = windowRole === 'display' || viewMode === 'display';
   const isController = windowRole === 'controller';
 
@@ -1162,6 +1186,411 @@ export function App() {
     ]);
 
   // Highlight layer: renders a bright ring around the entity referenced by interactionState
+  // Derive current timestamp label from the first active TimeseriesBuffer.
+  const currentTime = useMemo(() => {
+    if (clockState.source === "weather") {
+      const ts = clockState.timestamps?.[clockState.index] ?? "";
+      return ts ? ts.replace("T", " ").replace(/\.\d+Z?$/, "").replace("Z", "") : "";
+    }
+    const buffers = timeseriesBuffersRef.current;
+    for (const [, buf] of buffers) {
+      const ts = buf.getTimestampAtIndex(clockState.index);
+      if (ts) return ts.replace("T", " ").replace(/\.\d+Z?$/, "").replace("Z", "");
+    }
+    return (clockState.timestamps?.[clockState.index] ?? "").split(".")[0];
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [clockState.index, clockState.source, clockState.timestamps, versions.state.tsVersion]);
+
+  // ONE unified clock drives all extensions and weather layers.
+  // `overrideTimestampUtc` is only used as the initial anchor before the unified
+  // Timeline clock is seeded with the storm's timestamp array.
+  const effectiveWeatherTimestamp = currentTime || weatherState.overrideTimestampUtc || '';
+  const effectiveWeatherHour = effectiveWeatherTimestamp ? effectiveWeatherTimestamp.slice(0, 13) : '';
+  const lastSyncedWeatherTimelineRef = useRef('');
+
+  // Load storm timestamps into GridSight's ONE main Timeline clock unless an
+  // active PCM / distribution scenario already overlaps the storm's date range.
+  const syncStormToMainClock = useCallback((rawTimestamps, stepMins, focusTs = '', force = false) => {
+    if (!Array.isArray(rawTimestamps) || rawTimestamps.length < 2) return;
+    const stormStart = rawTimestamps[0];
+    const stormEnd = rawTimestamps[rawTimestamps.length - 1];
+    const stormStartMs = Date.parse(stormStart);
+    const stormEndMs = Date.parse(stormEnd);
+    if (!Number.isFinite(stormStartMs) || !Number.isFinite(stormEndMs)) return;
+
+    // Check if an active scenario TimeseriesBuffer already overlaps this storm
+    if (!force) {
+      const buffers = timeseriesBuffersRef.current;
+      for (const [, buf] of buffers) {
+        const bStart = Date.parse(buf.getTimestampAtIndex(0) || '');
+        const bEnd = Date.parse(buf.getTimestampAtIndex(Math.max(0, (buf.length || 1) - 1)) || '');
+        if (Number.isFinite(bStart) && Number.isFinite(bEnd) && bStart <= stormEndMs && bEnd >= stormStartMs) {
+          // Scenario timeline already covers this storm — stay unified on scenario clock!
+          return;
+        }
+      }
+    }
+
+    const step = Number(stepMins || 60);
+    const expanded = step < 60
+      ? buildStormTimestamps(stormStart, stormEnd, step)
+      : rawTimestamps;
+    if (!expanded.length) return;
+
+    const targetMs = Date.parse(focusTs || effectiveWeatherTimestamp || expanded[0]);
+    let focusIdx = 0;
+    if (Number.isFinite(targetMs)) {
+      let bestDiff = Infinity;
+      for (let i = 0; i < expanded.length; i += 1) {
+        const diff = Math.abs(Date.parse(expanded[i]) - targetMs);
+        if (diff < bestDiff) {
+          bestDiff = diff;
+          focusIdx = i;
+        }
+      }
+    }
+
+    updateClockState((prev) => ({
+      ...prev,
+      source: 'weather',
+      timestamps: expanded,
+      startDate: expanded[0],
+      endDate: expanded[expanded.length - 1],
+      min_index: 0,
+      max_index: expanded.length - 1,
+      start_index: 0,
+      end_index: expanded.length - 1,
+      index: focusIdx,
+      showClock: true,
+    }));
+  }, [updateClockState, effectiveWeatherTimestamp]);
+
+  // Fetch cached weather regions & NEXRAD tile count when the Weather & Storm panel opens.
+  useEffect(() => {
+    if (!weatherState.panelOpen) return undefined;
+    let alive = true;
+    const refreshCacheMeta = () => {
+      queryExtension('weather', 'list_caches', {})
+        .then((res) => {
+          if (!alive || !res) return;
+          if (Array.isArray(res.caches)) setWeatherCaches(res.caches);
+          if (Number.isFinite(Number(res.nexrad_cached_tiles))) {
+            setNexradCachedTiles(Number(res.nexrad_cached_tiles));
+          }
+        })
+        .catch(() => {});
+    };
+    refreshCacheMeta();
+    const timer = weatherState.radarEnabled ? setInterval(refreshCacheMeta, 5000) : null;
+    return () => {
+      alive = false;
+      if (timer) clearInterval(timer);
+    };
+  }, [weatherState.panelOpen, weatherState.radarEnabled, weatherState.weatherRegion]);
+
+  // Fetch weather mesh / wind frame whenever an active weather layer needs it.
+  useEffect(() => {
+    const needsFrame = (weatherState.choroplethEnabled || weatherState.windStreamlinesEnabled)
+      && !!weatherState.weatherRegion;
+    if (!needsFrame) return undefined;
+    let alive = true;
+    setWeatherLoading(true);
+    queryExtension('weather', 'frame', {
+      region: weatherState.weatherRegion,
+      timestamp_utc: effectiveWeatherTimestamp || undefined,
+      variable: weatherState.weatherVariable,
+      cumulative_window_start: weatherState.cumulativeWindowStart || undefined,
+    })
+      .then((res) => {
+        if (!alive || !res) return;
+        const tsList = Array.isArray(res.timestamps) ? res.timestamps : [];
+        setWeatherFrame({
+          features: Array.isArray(res.features) ? res.features : [],
+          wind_vectors: Array.isArray(res.wind_vectors) ? res.wind_vectors : [],
+          timestamps: tsList,
+          timestamp_utc: res.timestamp_utc || '',
+        });
+        const syncSig = `${weatherState.weatherRegion}:${weatherState.stepMinutes || 5}:${tsList.length}`;
+        const clockEmpty = (clockState.timestamps?.length ?? 0) < 2 || !clockState.startDate || !clockState.endDate;
+        if (tsList.length > 1 && (lastSyncedWeatherTimelineRef.current !== syncSig || clockEmpty)) {
+          lastSyncedWeatherTimelineRef.current = syncSig;
+          syncStormToMainClock(
+            tsList,
+            weatherState.stepMinutes || 5,
+            weatherState.overrideTimestampUtc || res.timestamp_utc || '',
+          );
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (alive) setWeatherLoading(false);
+      });
+    return () => { alive = false; };
+  }, [
+    weatherState.choroplethEnabled,
+    weatherState.windStreamlinesEnabled,
+    weatherState.weatherRegion,
+    weatherState.weatherVariable,
+    weatherState.cumulativeWindowStart,
+    weatherState.stepMinutes,
+    effectiveWeatherHour,
+  ]);
+
+  // Ensure the unified Timeline always has valid Window Start / End whenever
+  // any weather layer (including radar-only) is enabled and the clock is empty.
+  useEffect(() => {
+    const anyWeatherOn = weatherState.radarEnabled || weatherState.choroplethEnabled || weatherState.windStreamlinesEnabled;
+    if (!anyWeatherOn) return;
+    const clockEmpty = (clockState.timestamps?.length ?? 0) < 2 || !clockState.startDate || !clockState.endDate;
+    if (!clockEmpty) return;
+
+    if (weatherFrame.timestamps?.length > 1) {
+      syncStormToMainClock(
+        weatherFrame.timestamps,
+        weatherState.stepMinutes || 5,
+        weatherState.overrideTimestampUtc || weatherFrame.timestamp_utc || '',
+        true,
+      );
+      return;
+    }
+
+    const preset = WEATHER_PRESETS.find(
+      (p) => p.id === weatherState.activePreset || p.region === weatherState.weatherRegion
+    );
+    if (preset?.startDate && preset?.endDate) {
+      syncStormToMainClock(
+        [`${preset.startDate}T00:00:00Z`, `${preset.endDate}T23:00:00Z`],
+        weatherState.stepMinutes || 5,
+        weatherState.overrideTimestampUtc || preset.defaultTimestampUtc || '',
+        true,
+      );
+      return;
+    }
+
+    // Fallback: 24-hour window around overrideTimestampUtc (or Winter Storm Uri peak)
+    const anchor = weatherState.overrideTimestampUtc || '2021-02-15T12:00:00Z';
+    const anchorMs = Date.parse(anchor);
+    if (Number.isFinite(anchorMs)) {
+      const startIso = new Date(anchorMs - 12 * 3600 * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+      const endIso = new Date(anchorMs + 12 * 3600 * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+      syncStormToMainClock([startIso, endIso], weatherState.stepMinutes || 5, anchor, true);
+    }
+  }, [
+    weatherState.radarEnabled,
+    weatherState.choroplethEnabled,
+    weatherState.windStreamlinesEnabled,
+    weatherState.activePreset,
+    weatherState.weatherRegion,
+    weatherState.stepMinutes,
+    weatherState.overrideTimestampUtc,
+    weatherFrame.timestamps,
+    weatherFrame.timestamp_utc,
+    clockState.timestamps?.length,
+    clockState.startDate,
+    clockState.endDate,
+    syncStormToMainClock,
+  ]);
+
+  // Animate wind streamlines only when explicitly enabled.
+  useEffect(() => {
+    if (!weatherState.windStreamlinesEnabled || !weatherFrame.wind_vectors.length) return undefined;
+    let rafId = 0;
+    let last = performance.now();
+    const tick = (now) => {
+      const dt = (now - last) / 1000;
+      last = now;
+      setWindPhase((p) => (p + dt * 0.45) % 1);
+      rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [weatherState.windStreamlinesEnabled, weatherFrame.wind_vectors.length]);
+
+  const handleSelectWeatherPreset = useCallback(async (preset) => {
+    if (!preset) return;
+    setWeatherLoading(true);
+    try {
+      await queryExtension('weather', 'preset', { preset_id: preset.id });
+    } catch {
+      // Extension may not be running in isolated frontend mode; still apply UI state.
+    } finally {
+      setWeatherLoading(false);
+    }
+    setWeatherState((prev) => ({
+      ...prev,
+      panelOpen: true,
+      activePreset: preset.id,
+      weatherRegion: preset.region,
+      weatherVariable: preset.defaultVariable,
+      radarEnabled: !!preset.radarEnabled,
+      choroplethEnabled: !!preset.choroplethEnabled,
+      windStreamlinesEnabled: !!preset.windStreamlinesEnabled,
+      meshResolution: preset.meshResolution ?? 6,
+      cumulativeWindowStart: preset.startDate || '',
+      overrideTimestampUtc: preset.defaultTimestampUtc || '',
+    }));
+    if (preset.startDate && preset.endDate) {
+      lastSyncedWeatherTimelineRef.current = '';
+      syncStormToMainClock(
+        [`${preset.startDate}T00:00:00Z`, `${preset.endDate}T23:00:00Z`],
+        weatherStateRef.current?.stepMinutes || 5,
+        preset.defaultTimestampUtc || '',
+        true,
+      );
+    }
+    if (preset.center) {
+      const m = mapRef?.current?.getMap?.();
+      if (m) {
+        try {
+          m.flyTo({
+            center: [preset.center.longitude, preset.center.latitude],
+            zoom: preset.center.zoom,
+            duration: 900,
+          });
+        } catch {
+          setViewState((prev) => ({ ...prev, ...preset.center }));
+        }
+      } else {
+        setViewState((prev) => ({ ...prev, ...preset.center }));
+      }
+    }
+  }, []);
+
+  // High-speed double-buffered NEXRAD radar frame loader + 8-frame lookahead prefetcher.
+  // Automatically uses full CONUS (1200x640) when zoomed out or panned outside the
+  // regional preset, and crisp local detail (768x512) when zoomed in.
+  const lastPrefetchBatchRef = useRef('');
+  const [nexradViewSample, setNexradViewSample] = useState({ zoom: 5.5, longitude: -98.8, latitude: 31.4 });
+  useEffect(() => {
+    if (!weatherState.radarEnabled) return undefined;
+    const m = mapRef?.current?.getMap?.();
+    if (!m) return undefined;
+    const syncView = () => {
+      try {
+        const z = m.getZoom();
+        const c = m.getCenter();
+        setNexradViewSample((prev) => {
+          const prevConus = prev.zoom < 6.2;
+          const nextConus = z < 6.2;
+          if (
+            prevConus === nextConus
+            && Math.abs(prev.longitude - c.lng) < 2.0
+            && Math.abs(prev.latitude - c.lat) < 2.0
+          ) {
+            return prev;
+          }
+          return { zoom: z, longitude: c.lng, latitude: c.lat };
+        });
+      } catch { /* ignore */ }
+    };
+    syncView();
+    m.on('moveend', syncView);
+    return () => {
+      try { m.off('moveend', syncView); } catch { /* ignore */ }
+    };
+  }, [weatherState.radarEnabled]);
+
+  const nexradRegionBbox = useMemo(
+    () => getNexradRegionBbox(weatherState.weatherRegion || weatherState.activePreset, nexradViewSample),
+    [weatherState.weatherRegion, weatherState.activePreset, nexradViewSample],
+  );
+  useEffect(() => {
+    if (!weatherState.radarEnabled) {
+      setNexradFrame({ image: null, bounds: null, ts: '' });
+      return undefined;
+    }
+    const ts = effectiveWeatherTimestamp || weatherFrame.timestamp_utc;
+    if (!ts) return undefined;
+    const bbox = nexradRegionBbox;
+    const { width, height } = getNexradFrameSize(bbox);
+    let alive = true;
+
+    // 1. Instant 0 ms swap if already decoded in RAM LRU cache
+    const cached = getCachedNexradBitmap(bbox, ts);
+    if (cached) {
+      setNexradFrame({ image: cached, bounds: bbox, ts });
+    } else {
+      // Double-buffered: keep displaying previous frame while fetching current frame
+      loadNexradFrameBitmap(bbox, ts, width, height).then((bmp) => {
+        if (alive && bmp) {
+          setNexradFrame({ image: bmp, bounds: bbox, ts });
+        }
+      });
+    }
+
+    // 2. Lookahead prefetch: decode next 8 frames into RAM & warm next 16 frames on disk
+    const allTs = clockState.timestamps || [];
+    const curIdx = Number(clockState.index || 0);
+    if (allTs.length > 1) {
+      const lookaheadBrowser = [];
+      const lookaheadDisk = [];
+      for (let off = 1; off <= 16; off += 1) {
+        const nextIdx = (curIdx + off) % allTs.length;
+        const nextTs = allTs[nextIdx];
+        if (!nextTs) continue;
+        lookaheadDisk.push(nextTs);
+        if (off <= 8) lookaheadBrowser.push(nextTs);
+      }
+      const batchKey = `${bbox.join(',')}|${Math.floor(curIdx / 8)}`;
+      if (lookaheadDisk.length > 0 && lastPrefetchBatchRef.current !== batchKey) {
+        lastPrefetchBatchRef.current = batchKey;
+        queryExtension('weather', 'prefetch_radar', { bbox, timestamps: lookaheadDisk, width, height }).catch(() => {});
+      }
+      for (const nextTs of lookaheadBrowser) {
+        if (!getCachedNexradBitmap(bbox, nextTs)) {
+          loadNexradFrameBitmap(bbox, nextTs, width, height);
+        }
+      }
+    }
+
+    return () => { alive = false; };
+  }, [
+    weatherState.radarEnabled,
+    nexradRegionBbox,
+    effectiveWeatherTimestamp,
+    weatherFrame.timestamp_utc,
+    clockState.index,
+    clockState.timestamps,
+  ]);
+
+  const weatherUnderlayLayers = useMemo(() => {
+    const out = [];
+    const radar = buildFastNexradBitmapLayer({
+      enabled: weatherState.radarEnabled,
+      image: nexradFrame.image,
+      bounds: nexradFrame.bounds,
+      opacity: weatherState.radarOpacity,
+    });
+    if (radar) out.push(radar);
+    const choro = buildWeatherChoroplethLayer({
+      enabled: weatherState.choroplethEnabled,
+      features: weatherFrame.features,
+      variable: weatherState.weatherVariable,
+      opacity: weatherState.choroplethOpacity,
+      extruded: weatherState.choroplethExtruded,
+    });
+    if (choro) out.push(choro);
+    return out;
+  }, [
+    weatherState.radarEnabled,
+    weatherState.radarOpacity,
+    nexradFrame.image,
+    nexradFrame.bounds,
+    weatherState.choroplethEnabled,
+    weatherState.weatherVariable,
+    weatherState.choroplethOpacity,
+    weatherState.choroplethExtruded,
+    weatherFrame.features,
+  ]);
+
+  const weatherWindLayer = useMemo(() => (
+    buildWeatherWindLayer({
+      enabled: weatherState.windStreamlinesEnabled,
+      windVectors: weatherFrame.wind_vectors,
+      phase: windPhase,
+    })
+  ), [weatherState.windStreamlinesEnabled, weatherFrame.wind_vectors, windPhase]);
+
   let highlightLayer = null;
   if (interactionState?.trigger === 'click' && interactionState.feature) {
     const feat = interactionState.feature;
@@ -1171,7 +1600,12 @@ export function App() {
     }
   }
 
-  const layers = [...genericDeckLayers, highlightLayer].filter(Boolean);
+  const layers = [
+    ...weatherUnderlayLayers,
+    ...genericDeckLayers,
+    weatherWindLayer,
+    highlightLayer,
+  ].filter(Boolean);
   // Exposed for MCP inspect_layers (what deck.gl is really asked to draw).
   if (typeof window !== 'undefined') {
     window.__gsDeckLayers = layers;
@@ -1181,17 +1615,6 @@ export function App() {
     window.__gsDrillDown = drillDownRef.current;
     window.__gsClockIndex = clockState.index;
   }
-
-  // Derive current timestamp label from the first active TimeseriesBuffer.
-  const currentTime = useMemo(() => {
-    const buffers = timeseriesBuffersRef.current;
-    for (const [, buf] of buffers) {
-      const ts = buf.getTimestampAtIndex(clockState.index);
-      if (ts) return ts.replace("T", " ").replace(/\.\d+Z?$/, "").replace("Z", "");
-    }
-    return (clockState.timestamps?.[clockState.index] ?? "").split(".")[0];
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [clockState.index, versions.state.tsVersion]);
 
   const { buildGroupedAiCharts, renderAiPanel, renderScenarioPanel } = useChartFrameRenderers({
     chartDAG, aiAnchorFor, setAiAnchor, handleChartAnchorToggle, map,
@@ -1424,6 +1847,7 @@ export function App() {
         active: compareOpenRef.current,
         config: compareConfigRef.current,
       },
+      weather: weatherStateRef.current,
     });
   };
   // ── MCP control channel ───────────────────────────────────────────────────
@@ -1596,6 +2020,9 @@ export function App() {
       setCompareConfig(config || null);
       setCompareOpen(!!active);
       if (active) setCompareMountKey((k) => k + 1);
+    },
+    applyWeatherState: (nextWeather) => {
+      setWeatherState(normalizeWeatherConfig(nextWeather));
     },
   };
 
@@ -1918,6 +2345,10 @@ export function App() {
               // Close tray panels when opening color palette
               layout.setListItemOpen({ layers: false, data: false, inputControls: false, animation: false, display: false, extensions: false, compute: false, agentIntegration: false, developer: false });
             }}
+            weatherPanelOpen={weatherState.panelOpen}
+            onWeatherPanelClick={() => {
+              setWeatherState((prev) => ({ ...prev, panelOpen: !prev.panelOpen }));
+            }}
             openKey={Object.entries(layout.state.listItemOpen).find(([, v]) => v)?.[0] ?? null}
             onSettingsSectionClick={handleListItemClick}
           />
@@ -1932,6 +2363,30 @@ export function App() {
             exposeDebugGlobal
             useDevicePixelRatio={forceDpr1.enabled ? 1 : undefined}
             onError={handleDeckError}
+          />
+
+          <WeatherControlsPanel
+            weatherState={weatherState}
+            onChangeWeatherState={setWeatherState}
+            onSelectPreset={handleSelectWeatherPreset}
+            onChangeStepMinutes={(mins) => {
+              lastSyncedWeatherTimelineRef.current = '';
+              setWeatherState((prev) => ({ ...prev, stepMinutes: mins }));
+              if (weatherFrame.timestamps?.length > 1) {
+                syncStormToMainClock(weatherFrame.timestamps, mins, effectiveWeatherTimestamp, true);
+              }
+            }}
+            onOpenTimeline={(e) => handleListItemClick('animation', e)}
+            availableCaches={weatherCaches}
+            nexradCachedTiles={nexradCachedTiles}
+            effectiveTimestampUtc={effectiveWeatherTimestamp || weatherFrame.timestamp_utc}
+            timelineModeLabel={
+              clockState.source === 'weather'
+                ? 'Timeline · Storm Window'
+                : 'Timeline · Synced to Scenario'
+            }
+            loading={weatherLoading}
+            onClose={() => setWeatherState((prev) => ({ ...prev, panelOpen: false }))}
           />
 
           <Suspense fallback={null}>

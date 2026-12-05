@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { applyViewState, captureViewState, withoutTransientStyle } from '../viewState.js';
+import { applyViewState, captureViewState, viewStateMatches, withoutTransientStyle } from '../viewState.js';
 
 describe('withoutTransientStyle', () => {
   it('removes the legend hover and keeps everything else', () => {
@@ -81,5 +81,52 @@ describe('captureViewState', () => {
     const restored = setOpenScenarioCharts.mock.calls[0][0];
     expect(restored[0].kind).toBe('compare-entity');
     expect(restored[0].compare.entity.entity_id).toBe('cats-solar-57378-AVSR');
+  });
+
+  it('keeps weather overlays null when all layers are OFF by default', () => {
+    const blob = captureViewState({
+      weather: {
+        panelOpen: false,
+        radarEnabled: false,
+        choroplethEnabled: false,
+        windStreamlinesEnabled: false,
+        weatherRegion: '',
+      },
+    });
+    expect(blob.weather).toBeNull();
+  });
+
+  it('captures, restores, and compares weather/storm layer state for Story chapters', () => {
+    const weather = {
+      panelOpen: true,
+      activePreset: 'tx_uri_2021',
+      weatherRegion: 'tx_uri_2021',
+      weatherVariable: 'cloud_cover_pct',
+      radarEnabled: true,
+      radarOpacity: 0.7,
+      choroplethEnabled: true,
+      choroplethOpacity: 0.55,
+      choroplethExtruded: false,
+      windStreamlinesEnabled: true,
+      cumulativeWindowStart: '2021-02-12',
+      meshResolution: 5,
+      overrideTimestampUtc: '2021-02-15T12:00:00Z',
+      syncWithMainClock: true,
+      stepMinutes: 5,
+      playbackSpeed: 1,
+      anchorMode: 'floating',
+    };
+    const blob = captureViewState({ weather });
+    expect(blob.weather).toEqual(weather);
+
+    const applyWeatherState = vi.fn();
+    applyViewState(blob, { applyWeatherState });
+    expect(applyWeatherState).toHaveBeenCalledWith(weather);
+
+    const changed = captureViewState({
+      weather: { ...weather, weatherVariable: 'ghi_w_m2' },
+    });
+    expect(viewStateMatches(blob, blob)).toBe(true);
+    expect(viewStateMatches(blob, changed)).toBe(false);
   });
 });

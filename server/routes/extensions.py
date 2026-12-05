@@ -2,6 +2,7 @@
 category maps, input/data controls, charts, shaders, icons, scenarios."""
 from __future__ import annotations
 
+import asyncio
 import io
 import logging
 import os
@@ -750,7 +751,7 @@ async def handleExtensionQuery(ext_name: str, kind: str, request: Request, _=Dep
     if not isinstance(body, dict):
         raise HTTPException(400, "Query body must be a JSON object")
     try:
-        result = ext.handle_query(kind, body)
+        result = await asyncio.to_thread(ext.handle_query, kind, body)
         return make_response(result)
     except NotImplementedError as e:
         raise HTTPException(404, str(e))
@@ -759,6 +760,39 @@ async def handleExtensionQuery(ext_name: str, kind: str, request: Request, _=Dep
     except Exception as e:
         logger.error("Extension query %s/%s failed: %s", ext_name, kind, e)
         raise HTTPException(500, f"Query failed: {e}")
+
+
+@router.get("/api/extensions/{ext_name}/asset/{kind}")
+async def handleExtensionAsset(ext_name: str, kind: str, request: Request, _=Depends(require_api_key)):
+    """Serve a binary/cached asset (e.g. PNG map tile) returned by ``ext.handle_query(kind, params)``."""
+    registry: ExtensionRegistry = request.app.state.extension_registry
+    ext = registry.get(ext_name)
+    if not ext:
+        raise HTTPException(404, f"Extension {ext_name} not found")
+    params = dict(request.query_params)
+    try:
+        result = await asyncio.to_thread(ext.handle_query, kind, params)
+    except NotImplementedError as e:
+        raise HTTPException(404, str(e))
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("Extension asset %s/%s failed: %s", ext_name, kind, e)
+        raise HTTPException(500, f"Asset fetch failed: {e}")
+
+    extra_headers: dict[str, str] = {}
+    if isinstance(result, tuple) and len(result) == 3:
+        content, media_type, extra_headers = result
+    elif isinstance(result, tuple) and len(result) == 2:
+        content, media_type = result
+    else:
+        return make_response(result)
+
+    headers = {
+        "Cache-Control": "public, max-age=31536000, immutable",
+        **(extra_headers or {}),
+    }
+    return Response(content=content, media_type=media_type, headers=headers)
 
 
 @router.get("/api/extensions/upload-jobs/{job_id}")
@@ -1018,3 +1052,110 @@ async def getExtensionUiPanelHtml(
         media_type=content_type or "text/html; charset=utf-8",
         headers={"Cache-Control": "no-store"},
     )
+
+
+def _secret_store(request: Request):
+    from lib.secrets import ExtensionSecretStore
+
+    store = getattr(request.app.state, "secret_store", None)
+    if store is None:
+        data_dir = getattr(request.app.state, "data_dir", None) or os.environ.get("DATA_DIR", ".")
+        store = ExtensionSecretStore(data_dir)
+        request.app.state.secret_store = store
+    return store
+
+
+@router.get("/api/extensions/credentials")
+async def listAllExtensionCredentials(request: Request, _=Depends(require_api_key)):
+    """List declared credential specs and configured status for all loaded extensions.
+
+    Never returns plaintext values for `secret=True` credentials.
+    """
+    registry: ExtensionRegistry = request.app.state.extension_registry
+    store = _secret_store(request)
+    out = []
+    for m in registry.list_manifests():
+        specs = getattr(m, "credentials", None) or []
+        if not specs:
+            continue
+        out.append({
+            "extension": m.name,
+            "display_name": m.display_name,
+            "keychain_enabled": store.use_os_keychain,
+            "secret_backend": store.backend_name,
+            "credentials": store.describe_for_ui(m.name, specs),
+        })
+    return make_response({"extensions": out})
+
+
+@router.put("/api/extensions/{ext_name}/credentials")
+async def saveExtensionCredentials(
+    ext_name: str,
+    body: dict,
+    request: Request,
+    _=Depends(require_api_key),
+):
+    """Store one or more declared credentials for `ext_name` in OS Keychain / 0600 store."""
+    registry: ExtensionRegistry = request.app.state.extension_registry
+    manifest = registry.get_manifest(ext_name)
+    if not manifest:
+        raise HTTPException(404, f"Extension {ext_name} not found")
+    specs = {s.env_var: s for s in (getattr(manifest, "credentials", None) or [])}
+    values = body.get("values") if isinstance(body.get("values"), dict) else body
+    if not isinstance(values, dict) or not values:
+        raise HTTPException(400, "Provide a non-empty dict of {ENV_VAR: value}")
+
+    store = _secret_store(request)
+    saved: dict[str, str] = {}
+    for env_var, raw_val in values.items():
+        if env_var not in specs:
+            raise HTTPException(400, f"Extension '{ext_name}' does not declare credential '{env_var}'")
+        if raw_val is None or str(raw_val) == "":
+            continue
+        backend = store.set_value(ext_name, env_var, str(raw_val), secret=bool(specs[env_var].secret))
+        saved[env_var] = backend
+
+    ext = registry.get(ext_name)
+    if ext is not None and hasattr(ext, "update_credentials"):
+        try:
+            ext.update_credentials(store.resolve_for_extension(ext_name, list(specs.values())))
+        except Exception:
+            logger.warning("Extension %s.update_credentials failed", ext_name, exc_info=True)
+
+    return make_response({
+        "extension": ext_name,
+        "saved": saved,
+        "keychain_enabled": store.use_os_keychain,
+        "secret_backend": store.backend_name,
+        "credentials": store.describe_for_ui(ext_name, list(specs.values())),
+    })
+
+
+@router.delete("/api/extensions/{ext_name}/credentials/{env_var}")
+async def deleteExtensionCredential(
+    ext_name: str,
+    env_var: str,
+    request: Request,
+    _=Depends(require_api_key),
+):
+    registry: ExtensionRegistry = request.app.state.extension_registry
+    manifest = registry.get_manifest(ext_name)
+    if not manifest:
+        raise HTTPException(404, f"Extension {ext_name} not found")
+    store = _secret_store(request)
+    removed = store.delete_value(ext_name, env_var)
+    specs = getattr(manifest, "credentials", None) or []
+    ext = registry.get(ext_name)
+    if ext is not None and hasattr(ext, "update_credentials"):
+        try:
+            ext.update_credentials(store.resolve_for_extension(ext_name, list(specs)))
+        except Exception:
+            logger.warning("Extension %s.update_credentials failed", ext_name, exc_info=True)
+    return make_response({
+        "extension": ext_name,
+        "env_var": env_var,
+        "deleted": removed,
+        "keychain_enabled": store.use_os_keychain,
+        "secret_backend": store.backend_name,
+        "credentials": store.describe_for_ui(ext_name, specs),
+    })

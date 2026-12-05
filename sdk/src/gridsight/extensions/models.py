@@ -27,6 +27,24 @@ class Capability(str, Enum):
 
 
 @dataclass
+class ExtensionCredentialSpec:
+    """Declares an environment variable or secret credential required by an extension.
+
+    GridSight core stores ``secret=True`` values in the OS Keychain (macOS Keychain
+    with a ``0600`` local file fallback on headless Linux/CI) and injects them into
+    ``ExtensionContext.config["credentials"]`` at startup and on refresh.
+    """
+
+    env_var: str                 # e.g. "EPUD_MDM_PASSWORD", "MAPBOX_ACCESS_TOKEN"
+    label: str                   # human-readable label for Settings UI
+    secret: bool = True          # True -> Keychain + masked input; False -> plain config
+    required: bool = True
+    description: str = ""
+    placeholder: str = ""
+    default: str | None = None
+
+
+@dataclass
 class ExtensionManifest:
     """Metadata every extension must provide."""
 
@@ -45,6 +63,7 @@ class ExtensionManifest:
     domain: str | None = None
     contributes_to_domain: str | None = None
     scope: str = "project"
+    credentials: list[ExtensionCredentialSpec] = field(default_factory=list)
 
 
 @dataclass

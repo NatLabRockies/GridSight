@@ -20,6 +20,7 @@
 
 import { makeFrameKey } from './chartFrameId.js';
 import { serializeCompareConfig } from './compareStyling.js';
+import { normalizeWeatherConfig, serializeWeatherConfig } from './weatherLayers.js';
 
 export const VIEW_STATE_VERSION = 1;
 
@@ -63,6 +64,7 @@ export function captureViewState({
   extensions,
   controls,
   compare,
+  weather,
 } = {}) {
   // Deep clone object-shaped state so later mutations don't reach back
   // into the captured snapshot.
@@ -147,6 +149,8 @@ export function captureViewState({
     compare: compare?.active && compare?.config
       ? { active: true, config: serializeCompareConfig(compare.config) }
       : null,
+    // Weather & Extreme-Event Storm overlay snapshot (null when all layers are off).
+    weather: serializeWeatherConfig(weather),
   };
 }
 
@@ -170,6 +174,7 @@ export function applyViewState(blob, dispatchers = {}) {
     updateClockState, setOpenScenarioCharts, setAiAnchorModes,
     setSidebarMode, setExpandedExt, setLegendOpen, mapRef,
     applyExtensionStates, applyInputControls, applyCompareState,
+    applyWeatherState,
     flyDurationMs = 1000,
   } = dispatchers;
 
@@ -265,6 +270,10 @@ export function applyViewState(blob, dispatchers = {}) {
     }
   }
 
+  if (applyWeatherState) {
+    applyWeatherState(normalizeWeatherConfig(blob.weather));
+  }
+
   // Map viewport last — animated `flyTo` if the map is mounted and the
   // duration is positive, else instant via setViewState. Do this AFTER
   // state mutations so the new layers are already requesting render
@@ -328,6 +337,9 @@ export function viewStateMatches(blobA, blobB) {
   const extSig = (b) => [...(b.extensions?.enabled || [])].sort().join('|');
   if (extSig(blobA) !== extSig(blobB)) return false;
   if (JSON.stringify(blobA.compare || null) !== JSON.stringify(blobB.compare || null)) {
+    return false;
+  }
+  if (JSON.stringify(blobA.weather || null) !== JSON.stringify(blobB.weather || null)) {
     return false;
   }
   return true;
