@@ -7,8 +7,18 @@ import Collapse from '@mui/material/Collapse';
 import IconButton from '@mui/material/IconButton';
 import Tooltip from '@mui/material/Tooltip';
 import Chip from '@mui/material/Chip';
+import Menu from '@mui/material/Menu';
+import MenuItem from '@mui/material/MenuItem';
+import ListItemText from '@mui/material/ListItemText';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
+import {
+  formatUnitDisplay,
+  formatUnitTooltip,
+  getUnitArrowRuntime,
+  nicheDisplayUnits,
+  primaryDisplayUnits,
+} from '../../lib/unitArrow.js';
 
 /** Error boundary to prevent chart errors from crashing the map. */
 class ChartErrorBoundary extends Component {
@@ -29,8 +39,8 @@ class ChartErrorBoundary extends Component {
 
 const EMPTY_CONTENT = [];
 
-/** Section header with chevron toggle and optional pop-out icon. */
-function SectionHeader({ label, collapsed, onToggle, onPopOut }) {
+/** Section header with chevron toggle, optional right-side extra controls, and pop-out icon. */
+function SectionHeader({ label, collapsed, onToggle, onPopOut, extra }) {
   return (
     <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mb: 0.25 }}>
       <Tooltip title={collapsed ? 'Expand' : 'Collapse'}>
@@ -51,6 +61,7 @@ function SectionHeader({ label, collapsed, onToggle, onPopOut }) {
       <Typography variant="caption" sx={{ color: '#aaa', fontWeight: 600, flex: 1 }}>
         {label}
       </Typography>
+      {extra}
       {onPopOut && (
         <Tooltip title="Pop out as draggable chart">
           <IconButton size="small" onClick={onPopOut} sx={{ p: 0.25 }}>
@@ -372,6 +383,46 @@ export default function EntityInteractionManager({
 
   const onDismissCallback = useCallback(() => onDismiss?.(), [onDismiss]);
 
+  // Client-side UnitArrow display-unit conversion (zero server round-trips).
+  const sourceTsForUnits = (windowedTimeseries?.timestamps?.length > 0
+    ? windowedTimeseries
+    : (fullTimeseries?.timestamps?.length > 0 ? fullTimeseries : null));
+  const sourceUnit = sourceTsForUnits?.unit ?? null;
+  const [displayUnit, setDisplayUnit] = useState(null);
+  const [nicheUnitAnchor, setNicheUnitAnchor] = useState(null);
+  const [convertedValues, setConvertedValues] = useState(null);
+
+  useEffect(() => {
+    setDisplayUnit(null);
+    setConvertedValues(null);
+  }, [dsId, sourceUnit]);
+
+  useEffect(() => {
+    if (!sourceTsForUnits?.values?.length || !sourceUnit || !displayUnit || displayUnit === sourceUnit) {
+      setConvertedValues(null);
+      return;
+    }
+    let cancelled = false;
+    getUnitArrowRuntime()
+      .then((ua) => {
+        if (cancelled) return;
+        const res = ua.convertArray(sourceTsForUnits.values, sourceUnit, displayUnit);
+        if (res.ok) {
+          setConvertedValues(res.values);
+        } else {
+          console.warn('[EntityInteractionManager] UnitArrow conversion failed:', res);
+          setConvertedValues(null);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          console.warn('[EntityInteractionManager] UnitArrow WASM unavailable:', err);
+          setConvertedValues(null);
+        }
+      });
+    return () => { cancelled = true; };
+  }, [sourceTsForUnits, sourceUnit, displayUnit]);
+
   if (!interactionState || !content.length) return null;
 
   const persistent = trigger === 'click';
@@ -395,22 +446,95 @@ export default function EntityInteractionManager({
     // via the chunked entity-series cache. Falls back to fullTimeseries
     // (if heatmap/histogram already pulled it) so the chart isn't blank
     // during the first network round-trip.
-    const sourceTs = (windowedTimeseries?.timestamps?.length > 0
-      ? windowedTimeseries
-      : (fullTimeseries?.timestamps?.length > 0 ? fullTimeseries : null));
+    const sourceTs = sourceTsForUnits;
+    const activeUnit = (displayUnit && convertedValues) ? displayUnit : sourceUnit;
+    const activeValues = (displayUnit && convertedValues) ? convertedValues : sourceTs?.values;
     const tsRows = sourceTs
       ? sourceTs.timestamps.map((t, i) => ({
           timestamp: t instanceof Date ? t.toISOString() : new Date(t).toISOString(),
-          value: sourceTs.values[i] ?? 0,
+          value: activeValues?.[i] ?? 0,
         }))
       : [];
+    const displayUnitLabel = formatUnitDisplay(activeUnit);
     const tsChartOptions = {
       time_axis: 'timestamp',
       value_axis: 'value',
       value_label: chartTitle,
-      value_unit: 'MW',
+      ...(displayUnitLabel ? { value_unit: displayUnitLabel } : {}),
       line_color: '#FF7043',
     };
+    const primaryUnits = primaryDisplayUnits(sourceUnit);
+    const nicheUnits = nicheDisplayUnits(sourceUnit);
+    const activeNiche = nicheUnits.includes(displayUnit) ? displayUnit : null;
+    const unitExtra = sourceUnit ? (
+      primaryUnits.length > 1 ? (
+        <Box sx={{ display: 'flex', gap: 0.25, mr: 0.5, alignItems: 'center' }}>
+          {primaryUnits.map((u) => {
+            const selected = (displayUnit || sourceUnit) === u;
+            return (
+              <Chip
+                key={u}
+                label={formatUnitDisplay(u)}
+                size="small"
+                variant={selected ? 'filled' : 'outlined'}
+                color={selected ? 'primary' : 'default'}
+                onClick={() => setDisplayUnit(u === sourceUnit ? null : u)}
+                sx={{
+                  height: 18,
+                  fontSize: 10,
+                  '& .MuiChip-label': { px: 0.6 },
+                }}
+              />
+            );
+          })}
+          {nicheUnits.length > 0 && (
+            <>
+              <Tooltip title={activeNiche ? formatUnitTooltip(activeNiche) : 'Alternative / human-scale units'}>
+                <Chip
+                  label={activeNiche ? `${formatUnitDisplay(activeNiche)} ▾` : '⋯'}
+                  size="small"
+                  variant={activeNiche ? 'filled' : 'outlined'}
+                  color={activeNiche ? 'primary' : 'default'}
+                  onClick={(e) => setNicheUnitAnchor(e.currentTarget)}
+                  sx={{ height: 18, fontSize: 10, '& .MuiChip-label': { px: 0.5 } }}
+                />
+              </Tooltip>
+              <Menu
+                anchorEl={nicheUnitAnchor}
+                open={Boolean(nicheUnitAnchor)}
+                onClose={() => setNicheUnitAnchor(null)}
+              >
+                {nicheUnits.map((u) => (
+                  <MenuItem
+                    key={u}
+                    dense
+                    selected={displayUnit === u}
+                    onClick={() => {
+                      setDisplayUnit(u === sourceUnit ? null : u);
+                      setNicheUnitAnchor(null);
+                    }}
+                  >
+                    <ListItemText
+                      primary={formatUnitDisplay(u)}
+                      secondary={formatUnitTooltip(u)}
+                      primaryTypographyProps={{ fontSize: 12 }}
+                      secondaryTypographyProps={{ fontSize: 10 }}
+                    />
+                  </MenuItem>
+                ))}
+              </Menu>
+            </>
+          )}
+        </Box>
+      ) : (
+        <Chip
+          label={formatUnitDisplay(sourceUnit)}
+          size="small"
+          variant="outlined"
+          sx={{ height: 18, fontSize: 10, mr: 0.5, '& .MuiChip-label': { px: 0.6 } }}
+        />
+      )
+    ) : null;
 
     sections.push(
       <ChartErrorBoundary key={`timeseries-boundary-${entityId}`}>
@@ -418,6 +542,7 @@ export default function EntityInteractionManager({
           <SectionHeader
             label={chartTitle}
             collapsed={collapsed}
+            extra={unitExtra}
             onToggle={() => toggleSection('timeseries')}
             onPopOut={onPopOutBuiltinTimeseries && layerId != null && entityId && dsId
               ? () => { onPopOutBuiltinTimeseries({ layerId, entityId, dsId, label: chartTitle }); onDismissCallback(); }

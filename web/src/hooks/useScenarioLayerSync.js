@@ -160,6 +160,7 @@ export function useScenarioLayerSync({
       map.replaceDataMap({});
       updateClockState((prev) => ({
         ...prev,
+        source: 'scenario',
         timestamps: [],
         startDate: null,
         endDate: null,
@@ -324,9 +325,10 @@ export function useScenarioLayerSync({
                       // Only initialize the clock from the first buffer to load.
                       // Subsequent buffers (e.g. availability for renewable layers)
                       // share the same time axis and would otherwise reset index to 0.
-                      if (prev.timestamps && prev.timestamps.length > 0) return prev;
+                      if (prev.source !== 'weather' && prev.timestamps && prev.timestamps.length > 0) return prev;
                       return {
                         ...prev,
+                        source: 'scenario',
                         timestamps,
                         timezone: b.timezone ?? null,
                         startDate: b.dates[0],
@@ -354,9 +356,10 @@ export function useScenarioLayerSync({
                   for (let i = 0; i < count; i++) timestamps.push(date);
                 }
                 updateClockState((prev) => {
-                  if (prev.timestamps && prev.timestamps.length > 0) return prev;
+                  if (prev.source !== 'weather' && prev.timestamps && prev.timestamps.length > 0) return prev;
                   return {
                     ...prev,
+                    source: 'scenario',
                     timestamps,
                     timezone: existing.timezone ?? null,
                     startDate: existing.dates[0],
@@ -448,6 +451,7 @@ export function useScenarioLayerSync({
     map.replaceGeoMap({});
     map.replaceDataMap({});
     updateClockState({
+      source: 'scenario',
       timestamps: [],
       startDate: null,
       endDate: null,

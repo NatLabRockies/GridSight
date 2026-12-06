@@ -12,7 +12,10 @@ from .client import (
     generate_mesh_cells,
     list_weather_caches,
 )
-from .extension import WeatherExtension
+try:
+    from .extension import WeatherExtension
+except ImportError:  # standalone client usage outside GridSight server
+    WeatherExtension = None  # type: ignore[assignment,misc]
 
 __all__ = [
     "STATION_CATALOG",

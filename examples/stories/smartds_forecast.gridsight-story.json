@@ -1,0 +1,378 @@
+{
+  "format": "gridsight.story",
+  "version": 2,
+  "story": {
+    "name": "SmartDS 2018 \u2192 2028 Distribution Load Forecast Walkthrough",
+    "description": "6-chapter walkthrough of long-term distribution transformer load forecasting on SmartDS Greensboro, NC (40 transformers, 350,400 hourly observations + real 2018 Greensboro weather & solar irradiance): baseline feeder orientation, unsupervised behavioral segmentation & pretrained Chronos-2 backtest (8.83% WAPE vs 28.60% peak_trend), 2028 P10/P50/P90 DER-overlay scenarios, and multi-scenario side-by-side comparison.",
+    "guiding_prompt": "You are guiding a utility planning engineer through the SmartDS 2018 \u2192 2028 distribution load forecasting walkthrough. Highlight how unsupervised clustering segments the 40 transformers without labels, how pretrained amazon/chronos-2 cut WAPE by >3x vs peak_trend (8.83% vs 28.60%) with 79.1% empirical coverage on the P10\u2013P90 interval, and how probabilistic P10/P50/P90 2028 scenarios with EV, heat-pump, and BTM PV overlays help identify transformers approaching thermal limits."
+  },
+  "steps": [
+    {
+      "sort_order": 1,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "We begin with the historical SmartDS 2018 distribution feeder in Greensboro, NC: 40 distribution transformers, primary feeders, service drops, and 30% rooftop PV penetration\u2014paired with real 2018 Greensboro weather and solar irradiance (GHI/DNI/DHI) fetched via gridsight-weather.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Which transformers had the highest peak loading in smartds-2018?",
+        "Query ext_nlr_flf.transformers to summarize rating_kva and peak_kw for smartds-2018."
+      ],
+      "perspective": {
+        "name": "SmartDS Forecast \u2014 1. Baseline 2018 Feeder",
+        "description": "Historical 2018 SmartDS distribution feeder with 40 mapped transformers and 8,760 hourly load profiles (350,400 rows) paired with real 2018 Greensboro weather and solar irradiance.",
+        "config": {
+          "version": 1,
+          "view": {
+            "latitude": 36.2164,
+            "longitude": -79.638,
+            "zoom": 13.6,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "basemap": "dark",
+          "scenario": {
+            "project": "smartds-demo",
+            "scenario": "smartds-2018"
+          },
+          "layers": {
+            "visibility": {
+              "smartds-demo::smartds-2018::smartds-demo--smartds-2018--lines": true,
+              "smartds-demo::smartds-2018::smartds-demo--smartds-2018--service_drops": true,
+              "smartds-demo::smartds-2018::smartds-demo--smartds-2018--points": true,
+              "smartds-demo::smartds-2018::smartds-demo--smartds-2018--loading": false,
+              "smartds-demo::smartds-2018::smartds-demo--smartds-2018--voltages": false
+            },
+            "localStyle": {}
+          },
+          "clock": null,
+          "chartFrames": [],
+          "aiAnchorModes": {},
+          "ui": {
+            "legendOpen": true
+          },
+          "extensions": {
+            "enabled": [
+              "nlr-flf"
+            ]
+          },
+          "weather": null,
+          "compare": null
+        }
+      }
+    },
+    {
+      "sort_order": 2,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Unsupervised clustering grouped the 40 SmartDS transformers into 4 behavioral segments\u2014from 1.9 kW residential clusters to an 18.1 kW heavy commercial anchor. On 3 rolling 168-hour held-out windows, pretrained amazon/chronos-2 achieved 8.83% WAPE and 79.1% empirical coverage on the 80% P10\u2013P90 interval, beating GBDT (9.20%) and peak_trend (28.60%).",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Compare the daily load shape of the top 3 SmartDS transformers in summer vs winter.",
+        "Which hours show midday solar PV dips across the SmartDS feeder?"
+      ],
+      "perspective": {
+        "name": "SmartDS Forecast \u2014 2. Segmentation & Chronos-2 Backtest",
+        "description": "4 behavioral transformer clusters discovered without labels, and rolling-origin backtest showing pretrained amazon/chronos-2 at 8.83% WAPE (3.2x better than peak_trend's 28.60%) with 79.1% P10\u2013P90 coverage.",
+        "config": {
+          "version": 1,
+          "view": {
+            "latitude": 36.2152,
+            "longitude": -79.6365,
+            "zoom": 14.5,
+            "bearing": 14,
+            "pitch": 30
+          },
+          "basemap": "dark",
+          "scenario": {
+            "project": "smartds-demo",
+            "scenario": "smartds-2018"
+          },
+          "layers": {
+            "visibility": {
+              "smartds-demo::smartds-2018::smartds-demo--smartds-2018--lines": true,
+              "smartds-demo::smartds-2018::smartds-demo--smartds-2018--service_drops": false,
+              "smartds-demo::smartds-2018::smartds-demo--smartds-2018--points": false,
+              "smartds-demo::smartds-2018::smartds-demo--smartds-2018--loading": true,
+              "smartds-demo::smartds-2018::smartds-demo--smartds-2018--voltages": true
+            },
+            "localStyle": {}
+          },
+          "clock": {
+            "index": 4500,
+            "animate": true,
+            "frequency": 450,
+            "showClock": true
+          },
+          "chartFrames": [],
+          "aiAnchorModes": {},
+          "ui": {
+            "legendOpen": true
+          },
+          "extensions": {
+            "enabled": [
+              "nlr-flf"
+            ]
+          },
+          "weather": null,
+          "compare": null
+        }
+      }
+    },
+    {
+      "sort_order": 3,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Switching to the 2028 P10 scenario shows the lower-bound 10-year load trajectory across all 40 transformers: feeder peak reaches 126.9 kW and maximum transformer loading stays comfortably at 0.44 p.u. as irradiance-aligned BTM PV and storage dampen midday and evening peaks.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Show the top 5 transformers by peak_loading in smartds-2028-p10.",
+        "How much lower is the 2028 P10 feeder peak compared to P50?"
+      ],
+      "perspective": {
+        "name": "SmartDS Forecast \u2014 3. 2028 Low-Growth (P10)",
+        "description": "Conservative 10-year P10 scenario (126.9 kW feeder peak, 0.44 p.u. max transformer loading) with high rooftop solar and BESS offset.",
+        "config": {
+          "version": 1,
+          "view": {
+            "latitude": 36.2164,
+            "longitude": -79.638,
+            "zoom": 13.6,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "basemap": "dark",
+          "scenario": {
+            "project": "smartds-demo",
+            "scenario": "smartds-2028-p10"
+          },
+          "layers": {
+            "visibility": {
+              "smartds-demo::smartds-2028-p10::smartds-demo--smartds-2028-p10--lines": true,
+              "smartds-demo::smartds-2028-p10::smartds-demo--smartds-2028-p10--points": true,
+              "smartds-demo::smartds-2028-p10::smartds-demo--smartds-2028-p10--loading": false
+            },
+            "localStyle": {}
+          },
+          "clock": null,
+          "chartFrames": [],
+          "aiAnchorModes": {},
+          "ui": {
+            "legendOpen": true
+          },
+          "extensions": {
+            "enabled": [
+              "nlr-flf"
+            ]
+          },
+          "weather": null,
+          "compare": null
+        }
+      }
+    },
+    {
+      "sort_order": 4,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "In the 2028 P50 median scenario, 10 years of organic growth plus EV charging and heat-pump electrification lift the feeder peak to 165.8 kW (max transformer loading 0.55 p.u.), while midday solar exports deepen net-load ramps across residential clusters.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Rank all transformers by 10-year peak kW growth between smartds-2018 and smartds-2028-p50.",
+        "Plot the hourly feeder total for smartds-2028-p50 during peak summer and winter weeks."
+      ],
+      "perspective": {
+        "name": "SmartDS Forecast \u2014 4. 2028 Median (P50 + DER Overlays)",
+        "description": "Expected 10-year P50 trajectory (165.8 kW feeder peak, 0.55 p.u. max loading) combining 1.5%/yr organic growth with EV, heat-pump, and BTM PV adoption.",
+        "config": {
+          "version": 1,
+          "view": {
+            "latitude": 36.2152,
+            "longitude": -79.6365,
+            "zoom": 14.5,
+            "bearing": 14,
+            "pitch": 30
+          },
+          "basemap": "dark",
+          "scenario": {
+            "project": "smartds-demo",
+            "scenario": "smartds-2028-p50"
+          },
+          "layers": {
+            "visibility": {
+              "smartds-demo::smartds-2028-p50::smartds-demo--smartds-2028-p50--lines": true,
+              "smartds-demo::smartds-2028-p50::smartds-demo--smartds-2028-p50--points": true,
+              "smartds-demo::smartds-2028-p50::smartds-demo--smartds-2028-p50--loading": false
+            },
+            "localStyle": {}
+          },
+          "clock": null,
+          "chartFrames": [],
+          "aiAnchorModes": {},
+          "ui": {
+            "legendOpen": true
+          },
+          "extensions": {
+            "enabled": [
+              "nlr-flf"
+            ]
+          },
+          "weather": null,
+          "compare": null
+        }
+      }
+    },
+    {
+      "sort_order": 5,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "The 2028 P90 stress case captures upper-tail weather and electrification coincidence: feeder peak rises to 211.3 kW and peak transformer loading reaches 0.72 p.u., pinpointing which transformers to prioritize for capacity reinforcement or managed EV charging.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Which transformers exceed 0.60 p.u. peak loading in smartds-2028-p90?",
+        "Compare P10, P50, and P90 peak_kw uncertainty width per transformer."
+      ],
+      "perspective": {
+        "name": "SmartDS Forecast \u2014 5. 2028 High-Load Stress (P90)",
+        "description": "Upper-bound P90 planning case (211.3 kW feeder peak, 0.72 p.u. max transformer loading) identifying candidate transformers for proactive upgrades.",
+        "config": {
+          "version": 1,
+          "view": {
+            "latitude": 36.2164,
+            "longitude": -79.638,
+            "zoom": 13.6,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "basemap": "dark",
+          "scenario": {
+            "project": "smartds-demo",
+            "scenario": "smartds-2028-p90"
+          },
+          "layers": {
+            "visibility": {
+              "smartds-demo::smartds-2028-p90::smartds-demo--smartds-2028-p90--lines": true,
+              "smartds-demo::smartds-2028-p90::smartds-demo--smartds-2028-p90--points": true,
+              "smartds-demo::smartds-2028-p90::smartds-demo--smartds-2028-p90--loading": false
+            },
+            "localStyle": {}
+          },
+          "clock": null,
+          "chartFrames": [],
+          "aiAnchorModes": {},
+          "ui": {
+            "legendOpen": true
+          },
+          "extensions": {
+            "enabled": [
+              "nlr-flf"
+            ]
+          },
+          "weather": null,
+          "compare": null
+        }
+      }
+    },
+    {
+      "sort_order": 6,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Finally, explore the animated 2028 P90 hourly loading across the entire Greensboro feeder. Click any transformer on the map to inspect its live hourly kW load curve and feeder topology, or open Timeline to scrub through peak summer and winter hours.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Summarize the feeder-level peak kW delta from 2018 to 2028 P50 and P90.",
+        "Which transformers have the widest P90 minus P10 uncertainty band?"
+      ],
+      "perspective": {
+        "name": "SmartDS Forecast \u2014 6. 2028 P90 Hourly Stress Playback",
+        "description": "Animated hourly transformer loading across all 40 SmartDS transformers under the 2028 P90 stress forecast; click any transformer to inspect its hourly kW timeseries and Straight-Line Diagram.",
+        "config": {
+          "version": 1,
+          "view": {
+            "latitude": 36.2152,
+            "longitude": -79.6365,
+            "zoom": 14.5,
+            "bearing": 14,
+            "pitch": 30
+          },
+          "basemap": "dark",
+          "scenario": {
+            "project": "smartds-demo",
+            "scenario": "smartds-2028-p90"
+          },
+          "layers": {
+            "visibility": {
+              "smartds-demo::smartds-2028-p90::smartds-demo--smartds-2028-p90--lines": true,
+              "smartds-demo::smartds-2028-p90::smartds-demo--smartds-2028-p90--points": false,
+              "smartds-demo::smartds-2028-p90::smartds-demo--smartds-2028-p90--loading": true
+            },
+            "localStyle": {}
+          },
+          "clock": {
+            "index": 120,
+            "animate": true,
+            "frequency": 450,
+            "showClock": true
+          },
+          "chartFrames": [],
+          "aiAnchorModes": {},
+          "ui": {
+            "legendOpen": true
+          },
+          "extensions": {
+            "enabled": [
+              "nlr-flf"
+            ]
+          },
+          "weather": null,
+          "compare": null
+        }
+      }
+    }
+  ],
+  "requirements": {
+    "extensions": [
+      {
+        "name": "nlr-flf",
+        "version": "0.1.0",
+        "distribution": "nlr-flf-gridsight",
+        "dist_version": "0.1.0",
+        "commit": "d2b7f9e60dcd0165d918a65a3d3245a3144a9cd7",
+        "dirty": true,
+        "repo": "git@github.nlr.gov:hross2/lane_county_load_forecasting.git"
+      }
+    ],
+    "scenarios": [
+      {
+        "project": "smartds-demo",
+        "scenario": "smartds-2018"
+      },
+      {
+        "project": "smartds-demo",
+        "scenario": "smartds-2028-p10"
+      },
+      {
+        "project": "smartds-demo",
+        "scenario": "smartds-2028-p50"
+      },
+      {
+        "project": "smartds-demo",
+        "scenario": "smartds-2028-p90"
+      }
+    ],
+    "layers": [
+      "smartds-demo::smartds-2018::smartds-demo--smartds-2018--lines",
+      "smartds-demo::smartds-2018::smartds-demo--smartds-2018--loading",
+      "smartds-demo::smartds-2018::smartds-demo--smartds-2018--points",
+      "smartds-demo::smartds-2018::smartds-demo--smartds-2018--service_drops",
+      "smartds-demo::smartds-2018::smartds-demo--smartds-2018--voltages",
+      "smartds-demo::smartds-2028-p10::smartds-demo--smartds-2028-p10--lines",
+      "smartds-demo::smartds-2028-p10::smartds-demo--smartds-2028-p10--loading",
+      "smartds-demo::smartds-2028-p10::smartds-demo--smartds-2028-p10--points",
+      "smartds-demo::smartds-2028-p50::smartds-demo--smartds-2028-p50--lines",
+      "smartds-demo::smartds-2028-p50::smartds-demo--smartds-2028-p50--loading",
+      "smartds-demo::smartds-2028-p50::smartds-demo--smartds-2028-p50--points",
+      "smartds-demo::smartds-2028-p90::smartds-demo--smartds-2028-p90--lines",
+      "smartds-demo::smartds-2028-p90::smartds-demo--smartds-2028-p90--loading",
+      "smartds-demo::smartds-2028-p90::smartds-demo--smartds-2028-p90--points"
+    ]
+  }
+}

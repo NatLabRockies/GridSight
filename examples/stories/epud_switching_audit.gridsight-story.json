@@ -1,0 +1,3031 @@
+{
+  "format": "gridsight.story",
+  "version": 2,
+  "story": {
+    "name": "EPUD Feeder Load Switching Audit (50 Events)",
+    "description": "Interactive 51-chapter slideshow auditing all 50 auto-detected EPUD feeder load-switching events across 2 years of 23-feeder SCADA. Each chapter opens an interactive Plotly chart comparing Raw vs. Bandaged SCADA for the coupled from/to feeder pair over the [start - 3d, end + 3d] window.",
+    "guiding_prompt": "You are guiding a distribution planning engineer through the 50 auto-detected EPUD feeder load-switching events. For each chapter, highlight the coupled feeder pair, transfer magnitude (kW), duration, conservation score, and whether the bandaged series cleanly removes the step change without distorting total substation load."
+  },
+  "steps": [
+    {
+      "sort_order": 1,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "This slideshow audits all 49 auto-detected EPUD feeder load-switching events (confidence >= 0.75, transfer >= 250 kW) across 2 years of 23-feeder SCADA. Use Next or the Right Arrow key to inspect each event's Raw vs. Bandaged SCADA chart.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Which feeder pairs have the most switching events?",
+        "Summarize the largest load transfers in ext_nlr_flf.switching_audit_events."
+      ],
+      "perspective": {
+        "name": "EPUD Switching Audit \u2014 Overview",
+        "description": "",
+        "config": {
+          "version": 1,
+          "mapView": {
+            "latitude": 44.08,
+            "longitude": -123.15,
+            "zoom": 9.8,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "chartFrames": []
+        }
+      }
+    },
+    {
+      "sort_order": 2,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Event #01 (2024-07-11 22:00 UTC): 2,163 kW shifted from Fern Ridge Fdr REC-943 to Prairie Rd Fdr REC-932 for 17 hours (conservation=0.97, mirror correlation=-0.99, confidence=0.96). Compare Raw vs. Bandaged traces to confirm whether the switching jump is cleanly removed.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Confirm if event sw_01_20240711_2200 is a true load transfer or an outage.",
+        "List all other switching events between Fern Ridge Fdr REC-943 and Prairie Rd Fdr REC-932."
+      ],
+      "perspective": {
+        "name": "Switch Audit #01: sw_01_20240711_2200",
+        "description": "",
+        "config": {
+          "version": 1,
+          "mapView": {
+            "latitude": 44.08,
+            "longitude": -123.15,
+            "zoom": 9.8,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "chartFrames": [
+            {
+              "kind": "scenario",
+              "anchorMode": "floating",
+              "charts": [
+                {
+                  "extName": "nlr-flf",
+                  "chartName": "epud_switching_event_audit",
+                  "chartSpec": {
+                    "name": "epud_switching_event_audit",
+                    "display_name": "Feeder Load Switching Audit (Raw vs. Bandaged)",
+                    "chart_type": "line",
+                    "chart_options": {
+                      "time_axis": "timestamp",
+                      "value_label": "Feeder Load",
+                      "value_unit": "kW",
+                      "series_colors": {
+                        "From (Raw kW)": "#f97316",
+                        "From (Bandaged kW)": "#38bdf8",
+                        "To (Raw kW)": "#f43f5e",
+                        "To (Bandaged kW)": "#34d399",
+                        "Switched-Zone AMI (kW)": "#c084fc"
+                      }
+                    },
+                    "datasets": [],
+                    "format": "plotly",
+                    "scope": "entity",
+                    "width": 740,
+                    "height": 420
+                  },
+                  "entityId": "sw_01_20240711_2200",
+                  "entityName": "#01 Fern Ridge Fdr REC-943 \u2192 Prairie Rd Fdr REC-932 (2,163 kW)"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "sort_order": 3,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Event #02 (2024-07-26 18:00 UTC): 3,088 kW shifted from Walker Fdr REC-951 to Dale Kuni Fdr REC-962 for 3 hours (conservation=0.72, mirror correlation=-0.97, confidence=0.86). Compare Raw vs. Bandaged traces to confirm whether the switching jump is cleanly removed.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Confirm if event sw_02_20240726_1800 is a true load transfer or an outage.",
+        "List all other switching events between Walker Fdr REC-951 and Dale Kuni Fdr REC-962."
+      ],
+      "perspective": {
+        "name": "Switch Audit #02: sw_02_20240726_1800",
+        "description": "",
+        "config": {
+          "version": 1,
+          "mapView": {
+            "latitude": 44.08,
+            "longitude": -123.15,
+            "zoom": 9.8,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "chartFrames": [
+            {
+              "kind": "scenario",
+              "anchorMode": "floating",
+              "charts": [
+                {
+                  "extName": "nlr-flf",
+                  "chartName": "epud_switching_event_audit",
+                  "chartSpec": {
+                    "name": "epud_switching_event_audit",
+                    "display_name": "Feeder Load Switching Audit (Raw vs. Bandaged)",
+                    "chart_type": "line",
+                    "chart_options": {
+                      "time_axis": "timestamp",
+                      "value_label": "Feeder Load",
+                      "value_unit": "kW",
+                      "series_colors": {
+                        "From (Raw kW)": "#f97316",
+                        "From (Bandaged kW)": "#38bdf8",
+                        "To (Raw kW)": "#f43f5e",
+                        "To (Bandaged kW)": "#34d399",
+                        "Switched-Zone AMI (kW)": "#c084fc"
+                      }
+                    },
+                    "datasets": [],
+                    "format": "plotly",
+                    "scope": "entity",
+                    "width": 740,
+                    "height": 420
+                  },
+                  "entityId": "sw_02_20240726_1800",
+                  "entityName": "#02 Walker Fdr REC-951 \u2192 Dale Kuni Fdr REC-962 (3,088 kW)"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "sort_order": 4,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Event #03 (2024-07-27 12:00 UTC): 2,136 kW shifted from Noti Fdr REC-944 to WeyCo Fdr REC-954 for 34 hours (conservation=0.90, mirror correlation=-0.80, confidence=0.82). Compare Raw vs. Bandaged traces to confirm whether the switching jump is cleanly removed.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Confirm if event sw_03_20240727_1200 is a true load transfer or an outage.",
+        "List all other switching events between Noti Fdr REC-944 and WeyCo Fdr REC-954."
+      ],
+      "perspective": {
+        "name": "Switch Audit #03: sw_03_20240727_1200",
+        "description": "",
+        "config": {
+          "version": 1,
+          "mapView": {
+            "latitude": 44.08,
+            "longitude": -123.15,
+            "zoom": 9.8,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "chartFrames": [
+            {
+              "kind": "scenario",
+              "anchorMode": "floating",
+              "charts": [
+                {
+                  "extName": "nlr-flf",
+                  "chartName": "epud_switching_event_audit",
+                  "chartSpec": {
+                    "name": "epud_switching_event_audit",
+                    "display_name": "Feeder Load Switching Audit (Raw vs. Bandaged)",
+                    "chart_type": "line",
+                    "chart_options": {
+                      "time_axis": "timestamp",
+                      "value_label": "Feeder Load",
+                      "value_unit": "kW",
+                      "series_colors": {
+                        "From (Raw kW)": "#f97316",
+                        "From (Bandaged kW)": "#38bdf8",
+                        "To (Raw kW)": "#f43f5e",
+                        "To (Bandaged kW)": "#34d399",
+                        "Switched-Zone AMI (kW)": "#c084fc"
+                      }
+                    },
+                    "datasets": [],
+                    "format": "plotly",
+                    "scope": "entity",
+                    "width": 740,
+                    "height": 420
+                  },
+                  "entityId": "sw_03_20240727_1200",
+                  "entityName": "#03 Noti Fdr REC-944 \u2192 WeyCo Fdr REC-954 (2,136 kW)"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "sort_order": 5,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Event #04 (2024-07-28 00:00 UTC): 2,308 kW shifted from Noti Fdr REC-944 to WeyCo Fdr REC-954 for 23 hours (conservation=0.84, mirror correlation=-0.89, confidence=0.80). Compare Raw vs. Bandaged traces to confirm whether the switching jump is cleanly removed.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Confirm if event sw_04_20240728_0000 is a true load transfer or an outage.",
+        "List all other switching events between Noti Fdr REC-944 and WeyCo Fdr REC-954."
+      ],
+      "perspective": {
+        "name": "Switch Audit #04: sw_04_20240728_0000",
+        "description": "",
+        "config": {
+          "version": 1,
+          "mapView": {
+            "latitude": 44.08,
+            "longitude": -123.15,
+            "zoom": 9.8,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "chartFrames": [
+            {
+              "kind": "scenario",
+              "anchorMode": "floating",
+              "charts": [
+                {
+                  "extName": "nlr-flf",
+                  "chartName": "epud_switching_event_audit",
+                  "chartSpec": {
+                    "name": "epud_switching_event_audit",
+                    "display_name": "Feeder Load Switching Audit (Raw vs. Bandaged)",
+                    "chart_type": "line",
+                    "chart_options": {
+                      "time_axis": "timestamp",
+                      "value_label": "Feeder Load",
+                      "value_unit": "kW",
+                      "series_colors": {
+                        "From (Raw kW)": "#f97316",
+                        "From (Bandaged kW)": "#38bdf8",
+                        "To (Raw kW)": "#f43f5e",
+                        "To (Bandaged kW)": "#34d399",
+                        "Switched-Zone AMI (kW)": "#c084fc"
+                      }
+                    },
+                    "datasets": [],
+                    "format": "plotly",
+                    "scope": "entity",
+                    "width": 740,
+                    "height": 420
+                  },
+                  "entityId": "sw_04_20240728_0000",
+                  "entityName": "#04 Noti Fdr REC-944 \u2192 WeyCo Fdr REC-954 (2,308 kW)"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "sort_order": 6,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Event #05 (2024-10-16 16:00 UTC): 1,806 kW shifted from Mohawk Fdr BKR-403 to Marcola Fdr BKR-404 for 5 hours (conservation=0.97, mirror correlation=-0.98, confidence=0.98). Compare Raw vs. Bandaged traces to confirm whether the switching jump is cleanly removed.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Confirm if event sw_05_20241016_1600 is a true load transfer or an outage.",
+        "List all other switching events between Mohawk Fdr BKR-403 and Marcola Fdr BKR-404."
+      ],
+      "perspective": {
+        "name": "Switch Audit #05: sw_05_20241016_1600",
+        "description": "",
+        "config": {
+          "version": 1,
+          "mapView": {
+            "latitude": 44.08,
+            "longitude": -123.15,
+            "zoom": 9.8,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "chartFrames": [
+            {
+              "kind": "scenario",
+              "anchorMode": "floating",
+              "charts": [
+                {
+                  "extName": "nlr-flf",
+                  "chartName": "epud_switching_event_audit",
+                  "chartSpec": {
+                    "name": "epud_switching_event_audit",
+                    "display_name": "Feeder Load Switching Audit (Raw vs. Bandaged)",
+                    "chart_type": "line",
+                    "chart_options": {
+                      "time_axis": "timestamp",
+                      "value_label": "Feeder Load",
+                      "value_unit": "kW",
+                      "series_colors": {
+                        "From (Raw kW)": "#f97316",
+                        "From (Bandaged kW)": "#38bdf8",
+                        "To (Raw kW)": "#f43f5e",
+                        "To (Bandaged kW)": "#34d399",
+                        "Switched-Zone AMI (kW)": "#c084fc"
+                      }
+                    },
+                    "datasets": [],
+                    "format": "plotly",
+                    "scope": "entity",
+                    "width": 740,
+                    "height": 420
+                  },
+                  "entityId": "sw_05_20241016_1600",
+                  "entityName": "#05 Mohawk Fdr BKR-403 \u2192 Marcola Fdr BKR-404 (1,806 kW)"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "sort_order": 7,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Event #06 (2024-12-10 12:00 UTC): 2,992 kW shifted from WeyCo Fdr REC-954 to Fern Ridge Fdr REC-943 for 36 hours (conservation=0.82, mirror correlation=-0.78, confidence=0.78). Compare Raw vs. Bandaged traces to confirm whether the switching jump is cleanly removed.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Confirm if event sw_06_20241210_1200 is a true load transfer or an outage.",
+        "List all other switching events between WeyCo Fdr REC-954 and Fern Ridge Fdr REC-943."
+      ],
+      "perspective": {
+        "name": "Switch Audit #06: sw_06_20241210_1200",
+        "description": "",
+        "config": {
+          "version": 1,
+          "mapView": {
+            "latitude": 44.08,
+            "longitude": -123.15,
+            "zoom": 9.8,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "chartFrames": [
+            {
+              "kind": "scenario",
+              "anchorMode": "floating",
+              "charts": [
+                {
+                  "extName": "nlr-flf",
+                  "chartName": "epud_switching_event_audit",
+                  "chartSpec": {
+                    "name": "epud_switching_event_audit",
+                    "display_name": "Feeder Load Switching Audit (Raw vs. Bandaged)",
+                    "chart_type": "line",
+                    "chart_options": {
+                      "time_axis": "timestamp",
+                      "value_label": "Feeder Load",
+                      "value_unit": "kW",
+                      "series_colors": {
+                        "From (Raw kW)": "#f97316",
+                        "From (Bandaged kW)": "#38bdf8",
+                        "To (Raw kW)": "#f43f5e",
+                        "To (Bandaged kW)": "#34d399",
+                        "Switched-Zone AMI (kW)": "#c084fc"
+                      }
+                    },
+                    "datasets": [],
+                    "format": "plotly",
+                    "scope": "entity",
+                    "width": 740,
+                    "height": 420
+                  },
+                  "entityId": "sw_06_20241210_1200",
+                  "entityName": "#06 WeyCo Fdr REC-954 \u2192 Fern Ridge Fdr REC-943 (2,992 kW)"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "sort_order": 8,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Event #07 (2024-12-19 16:00 UTC): 2,860 kW shifted from Prairie Rd Fdr REC-932 to Fern Ridge Fdr REC-943 for 35 hours (conservation=0.88, mirror correlation=-0.97, confidence=0.91). Compare Raw vs. Bandaged traces to confirm whether the switching jump is cleanly removed.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Confirm if event sw_07_20241219_1600 is a true load transfer or an outage.",
+        "List all other switching events between Prairie Rd Fdr REC-932 and Fern Ridge Fdr REC-943."
+      ],
+      "perspective": {
+        "name": "Switch Audit #07: sw_07_20241219_1600",
+        "description": "",
+        "config": {
+          "version": 1,
+          "mapView": {
+            "latitude": 44.08,
+            "longitude": -123.15,
+            "zoom": 9.8,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "chartFrames": [
+            {
+              "kind": "scenario",
+              "anchorMode": "floating",
+              "charts": [
+                {
+                  "extName": "nlr-flf",
+                  "chartName": "epud_switching_event_audit",
+                  "chartSpec": {
+                    "name": "epud_switching_event_audit",
+                    "display_name": "Feeder Load Switching Audit (Raw vs. Bandaged)",
+                    "chart_type": "line",
+                    "chart_options": {
+                      "time_axis": "timestamp",
+                      "value_label": "Feeder Load",
+                      "value_unit": "kW",
+                      "series_colors": {
+                        "From (Raw kW)": "#f97316",
+                        "From (Bandaged kW)": "#38bdf8",
+                        "To (Raw kW)": "#f43f5e",
+                        "To (Bandaged kW)": "#34d399",
+                        "Switched-Zone AMI (kW)": "#c084fc"
+                      }
+                    },
+                    "datasets": [],
+                    "format": "plotly",
+                    "scope": "entity",
+                    "width": 740,
+                    "height": 420
+                  },
+                  "entityId": "sw_07_20241219_1600",
+                  "entityName": "#07 Prairie Rd Fdr REC-932 \u2192 Fern Ridge Fdr REC-943 (2,860 kW)"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "sort_order": 9,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Event #08 (2024-12-30 14:00 UTC): 3,440 kW shifted from Prairie Rd Fdr REC-932 to Fern Ridge Fdr REC-943 for 32 hours (conservation=0.81, mirror correlation=-0.97, confidence=0.90). Compare Raw vs. Bandaged traces to confirm whether the switching jump is cleanly removed.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Confirm if event sw_08_20241230_1400 is a true load transfer or an outage.",
+        "List all other switching events between Prairie Rd Fdr REC-932 and Fern Ridge Fdr REC-943."
+      ],
+      "perspective": {
+        "name": "Switch Audit #08: sw_08_20241230_1400",
+        "description": "",
+        "config": {
+          "version": 1,
+          "mapView": {
+            "latitude": 44.08,
+            "longitude": -123.15,
+            "zoom": 9.8,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "chartFrames": [
+            {
+              "kind": "scenario",
+              "anchorMode": "floating",
+              "charts": [
+                {
+                  "extName": "nlr-flf",
+                  "chartName": "epud_switching_event_audit",
+                  "chartSpec": {
+                    "name": "epud_switching_event_audit",
+                    "display_name": "Feeder Load Switching Audit (Raw vs. Bandaged)",
+                    "chart_type": "line",
+                    "chart_options": {
+                      "time_axis": "timestamp",
+                      "value_label": "Feeder Load",
+                      "value_unit": "kW",
+                      "series_colors": {
+                        "From (Raw kW)": "#f97316",
+                        "From (Bandaged kW)": "#38bdf8",
+                        "To (Raw kW)": "#f43f5e",
+                        "To (Bandaged kW)": "#34d399",
+                        "Switched-Zone AMI (kW)": "#c084fc"
+                      }
+                    },
+                    "datasets": [],
+                    "format": "plotly",
+                    "scope": "entity",
+                    "width": 740,
+                    "height": 420
+                  },
+                  "entityId": "sw_08_20241230_1400",
+                  "entityName": "#08 Prairie Rd Fdr REC-932 \u2192 Fern Ridge Fdr REC-943 (3,440 kW)"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "sort_order": 10,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Event #09 (2025-01-19 12:00 UTC): 1,251 kW shifted from Van Duyn Fdr REC-969 to Cheshire Fdr REC-933 for 13 hours (conservation=0.92, mirror correlation=-0.74, confidence=0.81). Compare Raw vs. Bandaged traces to confirm whether the switching jump is cleanly removed.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Confirm if event sw_09_20250119_1200 is a true load transfer or an outage.",
+        "List all other switching events between Van Duyn Fdr REC-969 and Cheshire Fdr REC-933."
+      ],
+      "perspective": {
+        "name": "Switch Audit #09: sw_09_20250119_1200",
+        "description": "",
+        "config": {
+          "version": 1,
+          "mapView": {
+            "latitude": 44.08,
+            "longitude": -123.15,
+            "zoom": 9.8,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "chartFrames": [
+            {
+              "kind": "scenario",
+              "anchorMode": "floating",
+              "charts": [
+                {
+                  "extName": "nlr-flf",
+                  "chartName": "epud_switching_event_audit",
+                  "chartSpec": {
+                    "name": "epud_switching_event_audit",
+                    "display_name": "Feeder Load Switching Audit (Raw vs. Bandaged)",
+                    "chart_type": "line",
+                    "chart_options": {
+                      "time_axis": "timestamp",
+                      "value_label": "Feeder Load",
+                      "value_unit": "kW",
+                      "series_colors": {
+                        "From (Raw kW)": "#f97316",
+                        "From (Bandaged kW)": "#38bdf8",
+                        "To (Raw kW)": "#f43f5e",
+                        "To (Bandaged kW)": "#34d399",
+                        "Switched-Zone AMI (kW)": "#c084fc"
+                      }
+                    },
+                    "datasets": [],
+                    "format": "plotly",
+                    "scope": "entity",
+                    "width": 740,
+                    "height": 420
+                  },
+                  "entityId": "sw_09_20250119_1200",
+                  "entityName": "#09 Van Duyn Fdr REC-969 \u2192 Cheshire Fdr REC-933 (1,251 kW)"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "sort_order": 11,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Event #10 (2025-01-19 20:00 UTC): 1,308 kW shifted from Prairie Rd Fdr REC-932 to Junction City Fdr REC-934 for 3 hours (conservation=0.90, mirror correlation=-0.83, confidence=0.90). Compare Raw vs. Bandaged traces to confirm whether the switching jump is cleanly removed.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Confirm if event sw_10_20250119_2000 is a true load transfer or an outage.",
+        "List all other switching events between Prairie Rd Fdr REC-932 and Junction City Fdr REC-934."
+      ],
+      "perspective": {
+        "name": "Switch Audit #10: sw_10_20250119_2000",
+        "description": "",
+        "config": {
+          "version": 1,
+          "mapView": {
+            "latitude": 44.08,
+            "longitude": -123.15,
+            "zoom": 9.8,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "chartFrames": [
+            {
+              "kind": "scenario",
+              "anchorMode": "floating",
+              "charts": [
+                {
+                  "extName": "nlr-flf",
+                  "chartName": "epud_switching_event_audit",
+                  "chartSpec": {
+                    "name": "epud_switching_event_audit",
+                    "display_name": "Feeder Load Switching Audit (Raw vs. Bandaged)",
+                    "chart_type": "line",
+                    "chart_options": {
+                      "time_axis": "timestamp",
+                      "value_label": "Feeder Load",
+                      "value_unit": "kW",
+                      "series_colors": {
+                        "From (Raw kW)": "#f97316",
+                        "From (Bandaged kW)": "#38bdf8",
+                        "To (Raw kW)": "#f43f5e",
+                        "To (Bandaged kW)": "#34d399",
+                        "Switched-Zone AMI (kW)": "#c084fc"
+                      }
+                    },
+                    "datasets": [],
+                    "format": "plotly",
+                    "scope": "entity",
+                    "width": 740,
+                    "height": 420
+                  },
+                  "entityId": "sw_10_20250119_2000",
+                  "entityName": "#10 Prairie Rd Fdr REC-932 \u2192 Junction City Fdr REC-934 (1,308 kW)"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "sort_order": 12,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Event #11 (2025-01-23 17:00 UTC): 3,053 kW shifted from Prairie Rd Fdr REC-932 to Fern Ridge Fdr REC-943 for 29 hours (conservation=0.93, mirror correlation=-0.95, confidence=0.95). Compare Raw vs. Bandaged traces to confirm whether the switching jump is cleanly removed.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Confirm if event sw_11_20250123_1700 is a true load transfer or an outage.",
+        "List all other switching events between Prairie Rd Fdr REC-932 and Fern Ridge Fdr REC-943."
+      ],
+      "perspective": {
+        "name": "Switch Audit #11: sw_11_20250123_1700",
+        "description": "",
+        "config": {
+          "version": 1,
+          "mapView": {
+            "latitude": 44.08,
+            "longitude": -123.15,
+            "zoom": 9.8,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "chartFrames": [
+            {
+              "kind": "scenario",
+              "anchorMode": "floating",
+              "charts": [
+                {
+                  "extName": "nlr-flf",
+                  "chartName": "epud_switching_event_audit",
+                  "chartSpec": {
+                    "name": "epud_switching_event_audit",
+                    "display_name": "Feeder Load Switching Audit (Raw vs. Bandaged)",
+                    "chart_type": "line",
+                    "chart_options": {
+                      "time_axis": "timestamp",
+                      "value_label": "Feeder Load",
+                      "value_unit": "kW",
+                      "series_colors": {
+                        "From (Raw kW)": "#f97316",
+                        "From (Bandaged kW)": "#38bdf8",
+                        "To (Raw kW)": "#f43f5e",
+                        "To (Bandaged kW)": "#34d399",
+                        "Switched-Zone AMI (kW)": "#c084fc"
+                      }
+                    },
+                    "datasets": [],
+                    "format": "plotly",
+                    "scope": "entity",
+                    "width": 740,
+                    "height": 420
+                  },
+                  "entityId": "sw_11_20250123_1700",
+                  "entityName": "#11 Prairie Rd Fdr REC-932 \u2192 Fern Ridge Fdr REC-943 (3,053 kW)"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "sort_order": 13,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Event #12 (2025-01-26 12:00 UTC): 4,058 kW shifted from Cheshire Fdr REC-933 to Junction City Fdr REC-934 for 6 hours (conservation=0.82, mirror correlation=-1.00, confidence=0.89). Compare Raw vs. Bandaged traces to confirm whether the switching jump is cleanly removed.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Confirm if event sw_12_20250126_1200 is a true load transfer or an outage.",
+        "List all other switching events between Cheshire Fdr REC-933 and Junction City Fdr REC-934."
+      ],
+      "perspective": {
+        "name": "Switch Audit #12: sw_12_20250126_1200",
+        "description": "",
+        "config": {
+          "version": 1,
+          "mapView": {
+            "latitude": 44.08,
+            "longitude": -123.15,
+            "zoom": 9.8,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "chartFrames": [
+            {
+              "kind": "scenario",
+              "anchorMode": "floating",
+              "charts": [
+                {
+                  "extName": "nlr-flf",
+                  "chartName": "epud_switching_event_audit",
+                  "chartSpec": {
+                    "name": "epud_switching_event_audit",
+                    "display_name": "Feeder Load Switching Audit (Raw vs. Bandaged)",
+                    "chart_type": "line",
+                    "chart_options": {
+                      "time_axis": "timestamp",
+                      "value_label": "Feeder Load",
+                      "value_unit": "kW",
+                      "series_colors": {
+                        "From (Raw kW)": "#f97316",
+                        "From (Bandaged kW)": "#38bdf8",
+                        "To (Raw kW)": "#f43f5e",
+                        "To (Bandaged kW)": "#34d399",
+                        "Switched-Zone AMI (kW)": "#c084fc"
+                      }
+                    },
+                    "datasets": [],
+                    "format": "plotly",
+                    "scope": "entity",
+                    "width": 740,
+                    "height": 420
+                  },
+                  "entityId": "sw_12_20250126_1200",
+                  "entityName": "#12 Cheshire Fdr REC-933 \u2192 Junction City Fdr REC-934 (4,058 kW)"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "sort_order": 14,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Event #13 (2025-04-21 15:00 UTC): 2,952 kW shifted from WeyCo Fdr REC-954 to Short Mtn Fdr REC-961 for 55 hours (conservation=0.89, mirror correlation=-0.86, confidence=0.84). Compare Raw vs. Bandaged traces to confirm whether the switching jump is cleanly removed.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Confirm if event sw_13_20250421_1500 is a true load transfer or an outage.",
+        "List all other switching events between WeyCo Fdr REC-954 and Short Mtn Fdr REC-961."
+      ],
+      "perspective": {
+        "name": "Switch Audit #13: sw_13_20250421_1500",
+        "description": "",
+        "config": {
+          "version": 1,
+          "mapView": {
+            "latitude": 44.08,
+            "longitude": -123.15,
+            "zoom": 9.8,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "chartFrames": [
+            {
+              "kind": "scenario",
+              "anchorMode": "floating",
+              "charts": [
+                {
+                  "extName": "nlr-flf",
+                  "chartName": "epud_switching_event_audit",
+                  "chartSpec": {
+                    "name": "epud_switching_event_audit",
+                    "display_name": "Feeder Load Switching Audit (Raw vs. Bandaged)",
+                    "chart_type": "line",
+                    "chart_options": {
+                      "time_axis": "timestamp",
+                      "value_label": "Feeder Load",
+                      "value_unit": "kW",
+                      "series_colors": {
+                        "From (Raw kW)": "#f97316",
+                        "From (Bandaged kW)": "#38bdf8",
+                        "To (Raw kW)": "#f43f5e",
+                        "To (Bandaged kW)": "#34d399",
+                        "Switched-Zone AMI (kW)": "#c084fc"
+                      }
+                    },
+                    "datasets": [],
+                    "format": "plotly",
+                    "scope": "entity",
+                    "width": 740,
+                    "height": 420
+                  },
+                  "entityId": "sw_13_20250421_1500",
+                  "entityName": "#13 WeyCo Fdr REC-954 \u2192 Short Mtn Fdr REC-961 (2,952 kW)"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "sort_order": 15,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Event #14 (2025-05-08 22:00 UTC): 731 kW shifted from Fern Ridge Fdr REC-943 to Prairie Rd Fdr REC-932 for 345 hours (conservation=0.89, mirror correlation=-0.96, confidence=0.88). Compare Raw vs. Bandaged traces to confirm whether the switching jump is cleanly removed.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Confirm if event sw_14_20250508_2200 is a true load transfer or an outage.",
+        "List all other switching events between Fern Ridge Fdr REC-943 and Prairie Rd Fdr REC-932."
+      ],
+      "perspective": {
+        "name": "Switch Audit #14: sw_14_20250508_2200",
+        "description": "",
+        "config": {
+          "version": 1,
+          "mapView": {
+            "latitude": 44.08,
+            "longitude": -123.15,
+            "zoom": 9.8,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "chartFrames": [
+            {
+              "kind": "scenario",
+              "anchorMode": "floating",
+              "charts": [
+                {
+                  "extName": "nlr-flf",
+                  "chartName": "epud_switching_event_audit",
+                  "chartSpec": {
+                    "name": "epud_switching_event_audit",
+                    "display_name": "Feeder Load Switching Audit (Raw vs. Bandaged)",
+                    "chart_type": "line",
+                    "chart_options": {
+                      "time_axis": "timestamp",
+                      "value_label": "Feeder Load",
+                      "value_unit": "kW",
+                      "series_colors": {
+                        "From (Raw kW)": "#f97316",
+                        "From (Bandaged kW)": "#38bdf8",
+                        "To (Raw kW)": "#f43f5e",
+                        "To (Bandaged kW)": "#34d399",
+                        "Switched-Zone AMI (kW)": "#c084fc"
+                      }
+                    },
+                    "datasets": [],
+                    "format": "plotly",
+                    "scope": "entity",
+                    "width": 740,
+                    "height": 420
+                  },
+                  "entityId": "sw_14_20250508_2200",
+                  "entityName": "#14 Fern Ridge Fdr REC-943 \u2192 Prairie Rd Fdr REC-932 (731 kW)"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "sort_order": 16,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Event #15 (2025-06-25 16:00 UTC): 1,010 kW shifted from London Fdr REC-953 to Walker Fdr REC-951 for 7 hours (conservation=0.80, mirror correlation=-0.98, confidence=0.84). Compare Raw vs. Bandaged traces to confirm whether the switching jump is cleanly removed.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Confirm if event sw_15_20250625_1600 is a true load transfer or an outage.",
+        "List all other switching events between London Fdr REC-953 and Walker Fdr REC-951."
+      ],
+      "perspective": {
+        "name": "Switch Audit #15: sw_15_20250625_1600",
+        "description": "",
+        "config": {
+          "version": 1,
+          "mapView": {
+            "latitude": 44.08,
+            "longitude": -123.15,
+            "zoom": 9.8,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "chartFrames": [
+            {
+              "kind": "scenario",
+              "anchorMode": "floating",
+              "charts": [
+                {
+                  "extName": "nlr-flf",
+                  "chartName": "epud_switching_event_audit",
+                  "chartSpec": {
+                    "name": "epud_switching_event_audit",
+                    "display_name": "Feeder Load Switching Audit (Raw vs. Bandaged)",
+                    "chart_type": "line",
+                    "chart_options": {
+                      "time_axis": "timestamp",
+                      "value_label": "Feeder Load",
+                      "value_unit": "kW",
+                      "series_colors": {
+                        "From (Raw kW)": "#f97316",
+                        "From (Bandaged kW)": "#38bdf8",
+                        "To (Raw kW)": "#f43f5e",
+                        "To (Bandaged kW)": "#34d399",
+                        "Switched-Zone AMI (kW)": "#c084fc"
+                      }
+                    },
+                    "datasets": [],
+                    "format": "plotly",
+                    "scope": "entity",
+                    "width": 740,
+                    "height": 420
+                  },
+                  "entityId": "sw_15_20250625_1600",
+                  "entityName": "#15 London Fdr REC-953 \u2192 Walker Fdr REC-951 (1,010 kW)"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "sort_order": 17,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Event #16 (2025-07-08 14:00 UTC): 2,085 kW shifted from Prairie Rd Fdr REC-932 to Junction City Fdr REC-934 for 9 hours (conservation=0.95, mirror correlation=-0.95, confidence=0.91). Compare Raw vs. Bandaged traces to confirm whether the switching jump is cleanly removed.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Confirm if event sw_16_20250708_1400 is a true load transfer or an outage.",
+        "List all other switching events between Prairie Rd Fdr REC-932 and Junction City Fdr REC-934."
+      ],
+      "perspective": {
+        "name": "Switch Audit #16: sw_16_20250708_1400",
+        "description": "",
+        "config": {
+          "version": 1,
+          "mapView": {
+            "latitude": 44.08,
+            "longitude": -123.15,
+            "zoom": 9.8,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "chartFrames": [
+            {
+              "kind": "scenario",
+              "anchorMode": "floating",
+              "charts": [
+                {
+                  "extName": "nlr-flf",
+                  "chartName": "epud_switching_event_audit",
+                  "chartSpec": {
+                    "name": "epud_switching_event_audit",
+                    "display_name": "Feeder Load Switching Audit (Raw vs. Bandaged)",
+                    "chart_type": "line",
+                    "chart_options": {
+                      "time_axis": "timestamp",
+                      "value_label": "Feeder Load",
+                      "value_unit": "kW",
+                      "series_colors": {
+                        "From (Raw kW)": "#f97316",
+                        "From (Bandaged kW)": "#38bdf8",
+                        "To (Raw kW)": "#f43f5e",
+                        "To (Bandaged kW)": "#34d399",
+                        "Switched-Zone AMI (kW)": "#c084fc"
+                      }
+                    },
+                    "datasets": [],
+                    "format": "plotly",
+                    "scope": "entity",
+                    "width": 740,
+                    "height": 420
+                  },
+                  "entityId": "sw_16_20250708_1400",
+                  "entityName": "#16 Prairie Rd Fdr REC-932 \u2192 Junction City Fdr REC-934 (2,085 kW)"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "sort_order": 18,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Event #17 (2025-07-31 15:00 UTC): 883 kW shifted from Lorane Fdr REC-952 to Walker Fdr REC-951 for 6 hours (conservation=0.77, mirror correlation=-0.87, confidence=0.81). Compare Raw vs. Bandaged traces to confirm whether the switching jump is cleanly removed.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Confirm if event sw_17_20250731_1500 is a true load transfer or an outage.",
+        "List all other switching events between Lorane Fdr REC-952 and Walker Fdr REC-951."
+      ],
+      "perspective": {
+        "name": "Switch Audit #17: sw_17_20250731_1500",
+        "description": "",
+        "config": {
+          "version": 1,
+          "mapView": {
+            "latitude": 44.08,
+            "longitude": -123.15,
+            "zoom": 9.8,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "chartFrames": [
+            {
+              "kind": "scenario",
+              "anchorMode": "floating",
+              "charts": [
+                {
+                  "extName": "nlr-flf",
+                  "chartName": "epud_switching_event_audit",
+                  "chartSpec": {
+                    "name": "epud_switching_event_audit",
+                    "display_name": "Feeder Load Switching Audit (Raw vs. Bandaged)",
+                    "chart_type": "line",
+                    "chart_options": {
+                      "time_axis": "timestamp",
+                      "value_label": "Feeder Load",
+                      "value_unit": "kW",
+                      "series_colors": {
+                        "From (Raw kW)": "#f97316",
+                        "From (Bandaged kW)": "#38bdf8",
+                        "To (Raw kW)": "#f43f5e",
+                        "To (Bandaged kW)": "#34d399",
+                        "Switched-Zone AMI (kW)": "#c084fc"
+                      }
+                    },
+                    "datasets": [],
+                    "format": "plotly",
+                    "scope": "entity",
+                    "width": 740,
+                    "height": 420
+                  },
+                  "entityId": "sw_17_20250731_1500",
+                  "entityName": "#17 Lorane Fdr REC-952 \u2192 Walker Fdr REC-951 (883 kW)"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "sort_order": 19,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Event #18 (2025-08-01 00:00 UTC): 942 kW shifted from Green Island Fdr REC-968 to Fern Ridge Fdr REC-943 for 23 hours (conservation=0.83, mirror correlation=-0.73, confidence=0.81). Compare Raw vs. Bandaged traces to confirm whether the switching jump is cleanly removed.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Confirm if event sw_18_20250801_0000 is a true load transfer or an outage.",
+        "List all other switching events between Green Island Fdr REC-968 and Fern Ridge Fdr REC-943."
+      ],
+      "perspective": {
+        "name": "Switch Audit #18: sw_18_20250801_0000",
+        "description": "",
+        "config": {
+          "version": 1,
+          "mapView": {
+            "latitude": 44.08,
+            "longitude": -123.15,
+            "zoom": 9.8,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "chartFrames": [
+            {
+              "kind": "scenario",
+              "anchorMode": "floating",
+              "charts": [
+                {
+                  "extName": "nlr-flf",
+                  "chartName": "epud_switching_event_audit",
+                  "chartSpec": {
+                    "name": "epud_switching_event_audit",
+                    "display_name": "Feeder Load Switching Audit (Raw vs. Bandaged)",
+                    "chart_type": "line",
+                    "chart_options": {
+                      "time_axis": "timestamp",
+                      "value_label": "Feeder Load",
+                      "value_unit": "kW",
+                      "series_colors": {
+                        "From (Raw kW)": "#f97316",
+                        "From (Bandaged kW)": "#38bdf8",
+                        "To (Raw kW)": "#f43f5e",
+                        "To (Bandaged kW)": "#34d399",
+                        "Switched-Zone AMI (kW)": "#c084fc"
+                      }
+                    },
+                    "datasets": [],
+                    "format": "plotly",
+                    "scope": "entity",
+                    "width": 740,
+                    "height": 420
+                  },
+                  "entityId": "sw_18_20250801_0000",
+                  "entityName": "#18 Green Island Fdr REC-968 \u2192 Fern Ridge Fdr REC-943 (942 kW)"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "sort_order": 20,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Event #19 (2025-08-03 06:00 UTC): 1,055 kW shifted from London Fdr REC-953 to Dale Kuni Fdr REC-962 for 6 hours (conservation=0.84, mirror correlation=-0.89, confidence=0.86). Compare Raw vs. Bandaged traces to confirm whether the switching jump is cleanly removed.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Confirm if event sw_19_20250803_0600 is a true load transfer or an outage.",
+        "List all other switching events between London Fdr REC-953 and Dale Kuni Fdr REC-962."
+      ],
+      "perspective": {
+        "name": "Switch Audit #19: sw_19_20250803_0600",
+        "description": "",
+        "config": {
+          "version": 1,
+          "mapView": {
+            "latitude": 44.08,
+            "longitude": -123.15,
+            "zoom": 9.8,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "chartFrames": [
+            {
+              "kind": "scenario",
+              "anchorMode": "floating",
+              "charts": [
+                {
+                  "extName": "nlr-flf",
+                  "chartName": "epud_switching_event_audit",
+                  "chartSpec": {
+                    "name": "epud_switching_event_audit",
+                    "display_name": "Feeder Load Switching Audit (Raw vs. Bandaged)",
+                    "chart_type": "line",
+                    "chart_options": {
+                      "time_axis": "timestamp",
+                      "value_label": "Feeder Load",
+                      "value_unit": "kW",
+                      "series_colors": {
+                        "From (Raw kW)": "#f97316",
+                        "From (Bandaged kW)": "#38bdf8",
+                        "To (Raw kW)": "#f43f5e",
+                        "To (Bandaged kW)": "#34d399",
+                        "Switched-Zone AMI (kW)": "#c084fc"
+                      }
+                    },
+                    "datasets": [],
+                    "format": "plotly",
+                    "scope": "entity",
+                    "width": 740,
+                    "height": 420
+                  },
+                  "entityId": "sw_19_20250803_0600",
+                  "entityName": "#19 London Fdr REC-953 \u2192 Dale Kuni Fdr REC-962 (1,055 kW)"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "sort_order": 21,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Event #20 (2025-08-05 15:00 UTC): 1,372 kW shifted from Prairie Rd Fdr REC-932 to Junction City Fdr REC-934 for 5 hours (conservation=0.74, mirror correlation=-0.99, confidence=0.83). Compare Raw vs. Bandaged traces to confirm whether the switching jump is cleanly removed.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Confirm if event sw_20_20250805_1500 is a true load transfer or an outage.",
+        "List all other switching events between Prairie Rd Fdr REC-932 and Junction City Fdr REC-934."
+      ],
+      "perspective": {
+        "name": "Switch Audit #20: sw_20_20250805_1500",
+        "description": "",
+        "config": {
+          "version": 1,
+          "mapView": {
+            "latitude": 44.08,
+            "longitude": -123.15,
+            "zoom": 9.8,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "chartFrames": [
+            {
+              "kind": "scenario",
+              "anchorMode": "floating",
+              "charts": [
+                {
+                  "extName": "nlr-flf",
+                  "chartName": "epud_switching_event_audit",
+                  "chartSpec": {
+                    "name": "epud_switching_event_audit",
+                    "display_name": "Feeder Load Switching Audit (Raw vs. Bandaged)",
+                    "chart_type": "line",
+                    "chart_options": {
+                      "time_axis": "timestamp",
+                      "value_label": "Feeder Load",
+                      "value_unit": "kW",
+                      "series_colors": {
+                        "From (Raw kW)": "#f97316",
+                        "From (Bandaged kW)": "#38bdf8",
+                        "To (Raw kW)": "#f43f5e",
+                        "To (Bandaged kW)": "#34d399",
+                        "Switched-Zone AMI (kW)": "#c084fc"
+                      }
+                    },
+                    "datasets": [],
+                    "format": "plotly",
+                    "scope": "entity",
+                    "width": 740,
+                    "height": 420
+                  },
+                  "entityId": "sw_20_20250805_1500",
+                  "entityName": "#20 Prairie Rd Fdr REC-932 \u2192 Junction City Fdr REC-934 (1,372 kW)"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "sort_order": 22,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Event #21 (2025-08-14 16:00 UTC): 874 kW shifted from Lorane Fdr REC-952 to Walker Fdr REC-951 for 4 hours (conservation=0.85, mirror correlation=-0.88, confidence=0.89). Compare Raw vs. Bandaged traces to confirm whether the switching jump is cleanly removed.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Confirm if event sw_21_20250814_1600 is a true load transfer or an outage.",
+        "List all other switching events between Lorane Fdr REC-952 and Walker Fdr REC-951."
+      ],
+      "perspective": {
+        "name": "Switch Audit #21: sw_21_20250814_1600",
+        "description": "",
+        "config": {
+          "version": 1,
+          "mapView": {
+            "latitude": 44.08,
+            "longitude": -123.15,
+            "zoom": 9.8,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "chartFrames": [
+            {
+              "kind": "scenario",
+              "anchorMode": "floating",
+              "charts": [
+                {
+                  "extName": "nlr-flf",
+                  "chartName": "epud_switching_event_audit",
+                  "chartSpec": {
+                    "name": "epud_switching_event_audit",
+                    "display_name": "Feeder Load Switching Audit (Raw vs. Bandaged)",
+                    "chart_type": "line",
+                    "chart_options": {
+                      "time_axis": "timestamp",
+                      "value_label": "Feeder Load",
+                      "value_unit": "kW",
+                      "series_colors": {
+                        "From (Raw kW)": "#f97316",
+                        "From (Bandaged kW)": "#38bdf8",
+                        "To (Raw kW)": "#f43f5e",
+                        "To (Bandaged kW)": "#34d399",
+                        "Switched-Zone AMI (kW)": "#c084fc"
+                      }
+                    },
+                    "datasets": [],
+                    "format": "plotly",
+                    "scope": "entity",
+                    "width": 740,
+                    "height": 420
+                  },
+                  "entityId": "sw_21_20250814_1600",
+                  "entityName": "#21 Lorane Fdr REC-952 \u2192 Walker Fdr REC-951 (874 kW)"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "sort_order": 23,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Event #22 (2025-08-19 20:00 UTC): 953 kW shifted from Prairie Rd Fdr REC-932 to Vogt Rd Fdr REC-935 for 46 hours (conservation=0.91, mirror correlation=-0.95, confidence=0.94). Compare Raw vs. Bandaged traces to confirm whether the switching jump is cleanly removed.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Confirm if event sw_22_20250819_2000 is a true load transfer or an outage.",
+        "List all other switching events between Prairie Rd Fdr REC-932 and Vogt Rd Fdr REC-935."
+      ],
+      "perspective": {
+        "name": "Switch Audit #22: sw_22_20250819_2000",
+        "description": "",
+        "config": {
+          "version": 1,
+          "mapView": {
+            "latitude": 44.08,
+            "longitude": -123.15,
+            "zoom": 9.8,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "chartFrames": [
+            {
+              "kind": "scenario",
+              "anchorMode": "floating",
+              "charts": [
+                {
+                  "extName": "nlr-flf",
+                  "chartName": "epud_switching_event_audit",
+                  "chartSpec": {
+                    "name": "epud_switching_event_audit",
+                    "display_name": "Feeder Load Switching Audit (Raw vs. Bandaged)",
+                    "chart_type": "line",
+                    "chart_options": {
+                      "time_axis": "timestamp",
+                      "value_label": "Feeder Load",
+                      "value_unit": "kW",
+                      "series_colors": {
+                        "From (Raw kW)": "#f97316",
+                        "From (Bandaged kW)": "#38bdf8",
+                        "To (Raw kW)": "#f43f5e",
+                        "To (Bandaged kW)": "#34d399",
+                        "Switched-Zone AMI (kW)": "#c084fc"
+                      }
+                    },
+                    "datasets": [],
+                    "format": "plotly",
+                    "scope": "entity",
+                    "width": 740,
+                    "height": 420
+                  },
+                  "entityId": "sw_22_20250819_2000",
+                  "entityName": "#22 Prairie Rd Fdr REC-932 \u2192 Vogt Rd Fdr REC-935 (953 kW)"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "sort_order": 24,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Event #23 (2025-08-27 15:00 UTC): 2,075 kW shifted from Walker Fdr REC-951 to Lorane Fdr REC-952 for 26 hours (conservation=0.84, mirror correlation=-0.96, confidence=0.89). Compare Raw vs. Bandaged traces to confirm whether the switching jump is cleanly removed.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Confirm if event sw_23_20250827_1500 is a true load transfer or an outage.",
+        "List all other switching events between Walker Fdr REC-951 and Lorane Fdr REC-952."
+      ],
+      "perspective": {
+        "name": "Switch Audit #23: sw_23_20250827_1500",
+        "description": "",
+        "config": {
+          "version": 1,
+          "mapView": {
+            "latitude": 44.08,
+            "longitude": -123.15,
+            "zoom": 9.8,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "chartFrames": [
+            {
+              "kind": "scenario",
+              "anchorMode": "floating",
+              "charts": [
+                {
+                  "extName": "nlr-flf",
+                  "chartName": "epud_switching_event_audit",
+                  "chartSpec": {
+                    "name": "epud_switching_event_audit",
+                    "display_name": "Feeder Load Switching Audit (Raw vs. Bandaged)",
+                    "chart_type": "line",
+                    "chart_options": {
+                      "time_axis": "timestamp",
+                      "value_label": "Feeder Load",
+                      "value_unit": "kW",
+                      "series_colors": {
+                        "From (Raw kW)": "#f97316",
+                        "From (Bandaged kW)": "#38bdf8",
+                        "To (Raw kW)": "#f43f5e",
+                        "To (Bandaged kW)": "#34d399",
+                        "Switched-Zone AMI (kW)": "#c084fc"
+                      }
+                    },
+                    "datasets": [],
+                    "format": "plotly",
+                    "scope": "entity",
+                    "width": 740,
+                    "height": 420
+                  },
+                  "entityId": "sw_23_20250827_1500",
+                  "entityName": "#23 Walker Fdr REC-951 \u2192 Lorane Fdr REC-952 (2,075 kW)"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "sort_order": 25,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Event #24 (2025-09-03 14:00 UTC): 1,473 kW shifted from Pleasant Hill Fdr BKR-416 to Dexter Fdr BKR-414 for 7 hours (conservation=0.81, mirror correlation=-0.97, confidence=0.90). Compare Raw vs. Bandaged traces to confirm whether the switching jump is cleanly removed.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Confirm if event sw_24_20250903_1400 is a true load transfer or an outage.",
+        "List all other switching events between Pleasant Hill Fdr BKR-416 and Dexter Fdr BKR-414."
+      ],
+      "perspective": {
+        "name": "Switch Audit #24: sw_24_20250903_1400",
+        "description": "",
+        "config": {
+          "version": 1,
+          "mapView": {
+            "latitude": 44.08,
+            "longitude": -123.15,
+            "zoom": 9.8,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "chartFrames": [
+            {
+              "kind": "scenario",
+              "anchorMode": "floating",
+              "charts": [
+                {
+                  "extName": "nlr-flf",
+                  "chartName": "epud_switching_event_audit",
+                  "chartSpec": {
+                    "name": "epud_switching_event_audit",
+                    "display_name": "Feeder Load Switching Audit (Raw vs. Bandaged)",
+                    "chart_type": "line",
+                    "chart_options": {
+                      "time_axis": "timestamp",
+                      "value_label": "Feeder Load",
+                      "value_unit": "kW",
+                      "series_colors": {
+                        "From (Raw kW)": "#f97316",
+                        "From (Bandaged kW)": "#38bdf8",
+                        "To (Raw kW)": "#f43f5e",
+                        "To (Bandaged kW)": "#34d399",
+                        "Switched-Zone AMI (kW)": "#c084fc"
+                      }
+                    },
+                    "datasets": [],
+                    "format": "plotly",
+                    "scope": "entity",
+                    "width": 740,
+                    "height": 420
+                  },
+                  "entityId": "sw_24_20250903_1400",
+                  "entityName": "#24 Pleasant Hill Fdr BKR-416 \u2192 Dexter Fdr BKR-414 (1,473 kW)"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "sort_order": 26,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Event #25 (2025-09-07 12:00 UTC): 3,707 kW shifted from WeyCo Fdr REC-954 to Dale Kuni Fdr REC-962 for 12 hours (conservation=0.68, mirror correlation=-0.88, confidence=0.79). Compare Raw vs. Bandaged traces to confirm whether the switching jump is cleanly removed.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Confirm if event sw_25_20250907_1200 is a true load transfer or an outage.",
+        "List all other switching events between WeyCo Fdr REC-954 and Dale Kuni Fdr REC-962."
+      ],
+      "perspective": {
+        "name": "Switch Audit #25: sw_25_20250907_1200",
+        "description": "",
+        "config": {
+          "version": 1,
+          "mapView": {
+            "latitude": 44.08,
+            "longitude": -123.15,
+            "zoom": 9.8,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "chartFrames": [
+            {
+              "kind": "scenario",
+              "anchorMode": "floating",
+              "charts": [
+                {
+                  "extName": "nlr-flf",
+                  "chartName": "epud_switching_event_audit",
+                  "chartSpec": {
+                    "name": "epud_switching_event_audit",
+                    "display_name": "Feeder Load Switching Audit (Raw vs. Bandaged)",
+                    "chart_type": "line",
+                    "chart_options": {
+                      "time_axis": "timestamp",
+                      "value_label": "Feeder Load",
+                      "value_unit": "kW",
+                      "series_colors": {
+                        "From (Raw kW)": "#f97316",
+                        "From (Bandaged kW)": "#38bdf8",
+                        "To (Raw kW)": "#f43f5e",
+                        "To (Bandaged kW)": "#34d399",
+                        "Switched-Zone AMI (kW)": "#c084fc"
+                      }
+                    },
+                    "datasets": [],
+                    "format": "plotly",
+                    "scope": "entity",
+                    "width": 740,
+                    "height": 420
+                  },
+                  "entityId": "sw_25_20250907_1200",
+                  "entityName": "#25 WeyCo Fdr REC-954 \u2192 Dale Kuni Fdr REC-962 (3,707 kW)"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "sort_order": 27,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Event #26 (2025-10-27 21:00 UTC): 2,684 kW shifted from Dale Kuni Fdr REC-962 to Walker Fdr REC-951 for 4 hours (conservation=0.88, mirror correlation=-0.99, confidence=0.95). Compare Raw vs. Bandaged traces to confirm whether the switching jump is cleanly removed.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Confirm if event sw_26_20251027_2100 is a true load transfer or an outage.",
+        "List all other switching events between Dale Kuni Fdr REC-962 and Walker Fdr REC-951."
+      ],
+      "perspective": {
+        "name": "Switch Audit #26: sw_26_20251027_2100",
+        "description": "",
+        "config": {
+          "version": 1,
+          "mapView": {
+            "latitude": 44.08,
+            "longitude": -123.15,
+            "zoom": 9.8,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "chartFrames": [
+            {
+              "kind": "scenario",
+              "anchorMode": "floating",
+              "charts": [
+                {
+                  "extName": "nlr-flf",
+                  "chartName": "epud_switching_event_audit",
+                  "chartSpec": {
+                    "name": "epud_switching_event_audit",
+                    "display_name": "Feeder Load Switching Audit (Raw vs. Bandaged)",
+                    "chart_type": "line",
+                    "chart_options": {
+                      "time_axis": "timestamp",
+                      "value_label": "Feeder Load",
+                      "value_unit": "kW",
+                      "series_colors": {
+                        "From (Raw kW)": "#f97316",
+                        "From (Bandaged kW)": "#38bdf8",
+                        "To (Raw kW)": "#f43f5e",
+                        "To (Bandaged kW)": "#34d399",
+                        "Switched-Zone AMI (kW)": "#c084fc"
+                      }
+                    },
+                    "datasets": [],
+                    "format": "plotly",
+                    "scope": "entity",
+                    "width": 740,
+                    "height": 420
+                  },
+                  "entityId": "sw_26_20251027_2100",
+                  "entityName": "#26 Dale Kuni Fdr REC-962 \u2192 Walker Fdr REC-951 (2,684 kW)"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "sort_order": 28,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Event #27 (2025-10-29 14:00 UTC): 610 kW shifted from Mohawk Fdr BKR-403 to Green Island Fdr REC-968 for 9 hours (conservation=0.94, mirror correlation=-0.80, confidence=0.83). Compare Raw vs. Bandaged traces to confirm whether the switching jump is cleanly removed.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Confirm if event sw_27_20251029_1400 is a true load transfer or an outage.",
+        "List all other switching events between Mohawk Fdr BKR-403 and Green Island Fdr REC-968."
+      ],
+      "perspective": {
+        "name": "Switch Audit #27: sw_27_20251029_1400",
+        "description": "",
+        "config": {
+          "version": 1,
+          "mapView": {
+            "latitude": 44.08,
+            "longitude": -123.15,
+            "zoom": 9.8,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "chartFrames": [
+            {
+              "kind": "scenario",
+              "anchorMode": "floating",
+              "charts": [
+                {
+                  "extName": "nlr-flf",
+                  "chartName": "epud_switching_event_audit",
+                  "chartSpec": {
+                    "name": "epud_switching_event_audit",
+                    "display_name": "Feeder Load Switching Audit (Raw vs. Bandaged)",
+                    "chart_type": "line",
+                    "chart_options": {
+                      "time_axis": "timestamp",
+                      "value_label": "Feeder Load",
+                      "value_unit": "kW",
+                      "series_colors": {
+                        "From (Raw kW)": "#f97316",
+                        "From (Bandaged kW)": "#38bdf8",
+                        "To (Raw kW)": "#f43f5e",
+                        "To (Bandaged kW)": "#34d399",
+                        "Switched-Zone AMI (kW)": "#c084fc"
+                      }
+                    },
+                    "datasets": [],
+                    "format": "plotly",
+                    "scope": "entity",
+                    "width": 740,
+                    "height": 420
+                  },
+                  "entityId": "sw_27_20251029_1400",
+                  "entityName": "#27 Mohawk Fdr BKR-403 \u2192 Green Island Fdr REC-968 (610 kW)"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "sort_order": 29,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Event #28 (2025-11-18 08:00 UTC): 1,985 kW shifted from WeyCo Fdr REC-954 to Short Mtn Fdr REC-961 for 35 hours (conservation=0.91, mirror correlation=-0.72, confidence=0.78). Compare Raw vs. Bandaged traces to confirm whether the switching jump is cleanly removed.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Confirm if event sw_28_20251118_0800 is a true load transfer or an outage.",
+        "List all other switching events between WeyCo Fdr REC-954 and Short Mtn Fdr REC-961."
+      ],
+      "perspective": {
+        "name": "Switch Audit #28: sw_28_20251118_0800",
+        "description": "",
+        "config": {
+          "version": 1,
+          "mapView": {
+            "latitude": 44.08,
+            "longitude": -123.15,
+            "zoom": 9.8,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "chartFrames": [
+            {
+              "kind": "scenario",
+              "anchorMode": "floating",
+              "charts": [
+                {
+                  "extName": "nlr-flf",
+                  "chartName": "epud_switching_event_audit",
+                  "chartSpec": {
+                    "name": "epud_switching_event_audit",
+                    "display_name": "Feeder Load Switching Audit (Raw vs. Bandaged)",
+                    "chart_type": "line",
+                    "chart_options": {
+                      "time_axis": "timestamp",
+                      "value_label": "Feeder Load",
+                      "value_unit": "kW",
+                      "series_colors": {
+                        "From (Raw kW)": "#f97316",
+                        "From (Bandaged kW)": "#38bdf8",
+                        "To (Raw kW)": "#f43f5e",
+                        "To (Bandaged kW)": "#34d399",
+                        "Switched-Zone AMI (kW)": "#c084fc"
+                      }
+                    },
+                    "datasets": [],
+                    "format": "plotly",
+                    "scope": "entity",
+                    "width": 740,
+                    "height": 420
+                  },
+                  "entityId": "sw_28_20251118_0800",
+                  "entityName": "#28 WeyCo Fdr REC-954 \u2192 Short Mtn Fdr REC-961 (1,985 kW)"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "sort_order": 30,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Event #29 (2025-11-22 13:00 UTC): 1,926 kW shifted from Noti Fdr REC-944 to WeyCo Fdr REC-954 for 11 hours (conservation=0.92, mirror correlation=-0.78, confidence=0.86). Compare Raw vs. Bandaged traces to confirm whether the switching jump is cleanly removed.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Confirm if event sw_29_20251122_1300 is a true load transfer or an outage.",
+        "List all other switching events between Noti Fdr REC-944 and WeyCo Fdr REC-954."
+      ],
+      "perspective": {
+        "name": "Switch Audit #29: sw_29_20251122_1300",
+        "description": "",
+        "config": {
+          "version": 1,
+          "mapView": {
+            "latitude": 44.08,
+            "longitude": -123.15,
+            "zoom": 9.8,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "chartFrames": [
+            {
+              "kind": "scenario",
+              "anchorMode": "floating",
+              "charts": [
+                {
+                  "extName": "nlr-flf",
+                  "chartName": "epud_switching_event_audit",
+                  "chartSpec": {
+                    "name": "epud_switching_event_audit",
+                    "display_name": "Feeder Load Switching Audit (Raw vs. Bandaged)",
+                    "chart_type": "line",
+                    "chart_options": {
+                      "time_axis": "timestamp",
+                      "value_label": "Feeder Load",
+                      "value_unit": "kW",
+                      "series_colors": {
+                        "From (Raw kW)": "#f97316",
+                        "From (Bandaged kW)": "#38bdf8",
+                        "To (Raw kW)": "#f43f5e",
+                        "To (Bandaged kW)": "#34d399",
+                        "Switched-Zone AMI (kW)": "#c084fc"
+                      }
+                    },
+                    "datasets": [],
+                    "format": "plotly",
+                    "scope": "entity",
+                    "width": 740,
+                    "height": 420
+                  },
+                  "entityId": "sw_29_20251122_1300",
+                  "entityName": "#29 Noti Fdr REC-944 \u2192 WeyCo Fdr REC-954 (1,926 kW)"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "sort_order": 31,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Event #30 (2025-11-23 13:00 UTC): 2,036 kW shifted from Noti Fdr REC-944 to WeyCo Fdr REC-954 for 11 hours (conservation=0.91, mirror correlation=-0.67, confidence=0.84). Compare Raw vs. Bandaged traces to confirm whether the switching jump is cleanly removed.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Confirm if event sw_30_20251123_1300 is a true load transfer or an outage.",
+        "List all other switching events between Noti Fdr REC-944 and WeyCo Fdr REC-954."
+      ],
+      "perspective": {
+        "name": "Switch Audit #30: sw_30_20251123_1300",
+        "description": "",
+        "config": {
+          "version": 1,
+          "mapView": {
+            "latitude": 44.08,
+            "longitude": -123.15,
+            "zoom": 9.8,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "chartFrames": [
+            {
+              "kind": "scenario",
+              "anchorMode": "floating",
+              "charts": [
+                {
+                  "extName": "nlr-flf",
+                  "chartName": "epud_switching_event_audit",
+                  "chartSpec": {
+                    "name": "epud_switching_event_audit",
+                    "display_name": "Feeder Load Switching Audit (Raw vs. Bandaged)",
+                    "chart_type": "line",
+                    "chart_options": {
+                      "time_axis": "timestamp",
+                      "value_label": "Feeder Load",
+                      "value_unit": "kW",
+                      "series_colors": {
+                        "From (Raw kW)": "#f97316",
+                        "From (Bandaged kW)": "#38bdf8",
+                        "To (Raw kW)": "#f43f5e",
+                        "To (Bandaged kW)": "#34d399",
+                        "Switched-Zone AMI (kW)": "#c084fc"
+                      }
+                    },
+                    "datasets": [],
+                    "format": "plotly",
+                    "scope": "entity",
+                    "width": 740,
+                    "height": 420
+                  },
+                  "entityId": "sw_30_20251123_1300",
+                  "entityName": "#30 Noti Fdr REC-944 \u2192 WeyCo Fdr REC-954 (2,036 kW)"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "sort_order": 32,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Event #31 (2025-11-30 13:00 UTC): 2,042 kW shifted from Noti Fdr REC-944 to WeyCo Fdr REC-954 for 11 hours (conservation=0.90, mirror correlation=-0.59, confidence=0.81). Compare Raw vs. Bandaged traces to confirm whether the switching jump is cleanly removed.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Confirm if event sw_31_20251130_1300 is a true load transfer or an outage.",
+        "List all other switching events between Noti Fdr REC-944 and WeyCo Fdr REC-954."
+      ],
+      "perspective": {
+        "name": "Switch Audit #31: sw_31_20251130_1300",
+        "description": "",
+        "config": {
+          "version": 1,
+          "mapView": {
+            "latitude": 44.08,
+            "longitude": -123.15,
+            "zoom": 9.8,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "chartFrames": [
+            {
+              "kind": "scenario",
+              "anchorMode": "floating",
+              "charts": [
+                {
+                  "extName": "nlr-flf",
+                  "chartName": "epud_switching_event_audit",
+                  "chartSpec": {
+                    "name": "epud_switching_event_audit",
+                    "display_name": "Feeder Load Switching Audit (Raw vs. Bandaged)",
+                    "chart_type": "line",
+                    "chart_options": {
+                      "time_axis": "timestamp",
+                      "value_label": "Feeder Load",
+                      "value_unit": "kW",
+                      "series_colors": {
+                        "From (Raw kW)": "#f97316",
+                        "From (Bandaged kW)": "#38bdf8",
+                        "To (Raw kW)": "#f43f5e",
+                        "To (Bandaged kW)": "#34d399",
+                        "Switched-Zone AMI (kW)": "#c084fc"
+                      }
+                    },
+                    "datasets": [],
+                    "format": "plotly",
+                    "scope": "entity",
+                    "width": 740,
+                    "height": 420
+                  },
+                  "entityId": "sw_31_20251130_1300",
+                  "entityName": "#31 Noti Fdr REC-944 \u2192 WeyCo Fdr REC-954 (2,042 kW)"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "sort_order": 33,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Event #32 (2025-12-13 15:00 UTC): 542 kW shifted from Green Island Fdr REC-968 to Jeans Rd Fdr REC-942 for 10 hours (conservation=0.75, mirror correlation=-0.78, confidence=0.78). Compare Raw vs. Bandaged traces to confirm whether the switching jump is cleanly removed.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Confirm if event sw_32_20251213_1500 is a true load transfer or an outage.",
+        "List all other switching events between Green Island Fdr REC-968 and Jeans Rd Fdr REC-942."
+      ],
+      "perspective": {
+        "name": "Switch Audit #32: sw_32_20251213_1500",
+        "description": "",
+        "config": {
+          "version": 1,
+          "mapView": {
+            "latitude": 44.08,
+            "longitude": -123.15,
+            "zoom": 9.8,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "chartFrames": [
+            {
+              "kind": "scenario",
+              "anchorMode": "floating",
+              "charts": [
+                {
+                  "extName": "nlr-flf",
+                  "chartName": "epud_switching_event_audit",
+                  "chartSpec": {
+                    "name": "epud_switching_event_audit",
+                    "display_name": "Feeder Load Switching Audit (Raw vs. Bandaged)",
+                    "chart_type": "line",
+                    "chart_options": {
+                      "time_axis": "timestamp",
+                      "value_label": "Feeder Load",
+                      "value_unit": "kW",
+                      "series_colors": {
+                        "From (Raw kW)": "#f97316",
+                        "From (Bandaged kW)": "#38bdf8",
+                        "To (Raw kW)": "#f43f5e",
+                        "To (Bandaged kW)": "#34d399",
+                        "Switched-Zone AMI (kW)": "#c084fc"
+                      }
+                    },
+                    "datasets": [],
+                    "format": "plotly",
+                    "scope": "entity",
+                    "width": 740,
+                    "height": 420
+                  },
+                  "entityId": "sw_32_20251213_1500",
+                  "entityName": "#32 Green Island Fdr REC-968 \u2192 Jeans Rd Fdr REC-942 (542 kW)"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "sort_order": 34,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Event #33 (2025-12-17 07:00 UTC): 2,478 kW shifted from Walker Fdr REC-951 to Dale Kuni Fdr REC-962 for 6 hours (conservation=0.82, mirror correlation=-0.98, confidence=0.91). Compare Raw vs. Bandaged traces to confirm whether the switching jump is cleanly removed.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Confirm if event sw_33_20251217_0700 is a true load transfer or an outage.",
+        "List all other switching events between Walker Fdr REC-951 and Dale Kuni Fdr REC-962."
+      ],
+      "perspective": {
+        "name": "Switch Audit #33: sw_33_20251217_0700",
+        "description": "",
+        "config": {
+          "version": 1,
+          "mapView": {
+            "latitude": 44.08,
+            "longitude": -123.15,
+            "zoom": 9.8,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "chartFrames": [
+            {
+              "kind": "scenario",
+              "anchorMode": "floating",
+              "charts": [
+                {
+                  "extName": "nlr-flf",
+                  "chartName": "epud_switching_event_audit",
+                  "chartSpec": {
+                    "name": "epud_switching_event_audit",
+                    "display_name": "Feeder Load Switching Audit (Raw vs. Bandaged)",
+                    "chart_type": "line",
+                    "chart_options": {
+                      "time_axis": "timestamp",
+                      "value_label": "Feeder Load",
+                      "value_unit": "kW",
+                      "series_colors": {
+                        "From (Raw kW)": "#f97316",
+                        "From (Bandaged kW)": "#38bdf8",
+                        "To (Raw kW)": "#f43f5e",
+                        "To (Bandaged kW)": "#34d399",
+                        "Switched-Zone AMI (kW)": "#c084fc"
+                      }
+                    },
+                    "datasets": [],
+                    "format": "plotly",
+                    "scope": "entity",
+                    "width": 740,
+                    "height": 420
+                  },
+                  "entityId": "sw_33_20251217_0700",
+                  "entityName": "#33 Walker Fdr REC-951 \u2192 Dale Kuni Fdr REC-962 (2,478 kW)"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "sort_order": 35,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Event #34 (2025-12-17 08:00 UTC): 2,413 kW shifted from Fern Ridge Fdr REC-943 to Vogt Rd Fdr REC-935 for 6 hours (conservation=0.95, mirror correlation=-0.97, confidence=0.97). Compare Raw vs. Bandaged traces to confirm whether the switching jump is cleanly removed.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Confirm if event sw_34_20251217_0800 is a true load transfer or an outage.",
+        "List all other switching events between Fern Ridge Fdr REC-943 and Vogt Rd Fdr REC-935."
+      ],
+      "perspective": {
+        "name": "Switch Audit #34: sw_34_20251217_0800",
+        "description": "",
+        "config": {
+          "version": 1,
+          "mapView": {
+            "latitude": 44.08,
+            "longitude": -123.15,
+            "zoom": 9.8,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "chartFrames": [
+            {
+              "kind": "scenario",
+              "anchorMode": "floating",
+              "charts": [
+                {
+                  "extName": "nlr-flf",
+                  "chartName": "epud_switching_event_audit",
+                  "chartSpec": {
+                    "name": "epud_switching_event_audit",
+                    "display_name": "Feeder Load Switching Audit (Raw vs. Bandaged)",
+                    "chart_type": "line",
+                    "chart_options": {
+                      "time_axis": "timestamp",
+                      "value_label": "Feeder Load",
+                      "value_unit": "kW",
+                      "series_colors": {
+                        "From (Raw kW)": "#f97316",
+                        "From (Bandaged kW)": "#38bdf8",
+                        "To (Raw kW)": "#f43f5e",
+                        "To (Bandaged kW)": "#34d399",
+                        "Switched-Zone AMI (kW)": "#c084fc"
+                      }
+                    },
+                    "datasets": [],
+                    "format": "plotly",
+                    "scope": "entity",
+                    "width": 740,
+                    "height": 420
+                  },
+                  "entityId": "sw_34_20251217_0800",
+                  "entityName": "#34 Fern Ridge Fdr REC-943 \u2192 Vogt Rd Fdr REC-935 (2,413 kW)"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "sort_order": 36,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Event #35 (2025-12-18 13:00 UTC): 2,452 kW shifted from WeyCo Fdr REC-954 to Short Mtn Fdr REC-961 for 10 hours (conservation=0.89, mirror correlation=-0.74, confidence=0.84). Compare Raw vs. Bandaged traces to confirm whether the switching jump is cleanly removed.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Confirm if event sw_35_20251218_1300 is a true load transfer or an outage.",
+        "List all other switching events between WeyCo Fdr REC-954 and Short Mtn Fdr REC-961."
+      ],
+      "perspective": {
+        "name": "Switch Audit #35: sw_35_20251218_1300",
+        "description": "",
+        "config": {
+          "version": 1,
+          "mapView": {
+            "latitude": 44.08,
+            "longitude": -123.15,
+            "zoom": 9.8,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "chartFrames": [
+            {
+              "kind": "scenario",
+              "anchorMode": "floating",
+              "charts": [
+                {
+                  "extName": "nlr-flf",
+                  "chartName": "epud_switching_event_audit",
+                  "chartSpec": {
+                    "name": "epud_switching_event_audit",
+                    "display_name": "Feeder Load Switching Audit (Raw vs. Bandaged)",
+                    "chart_type": "line",
+                    "chart_options": {
+                      "time_axis": "timestamp",
+                      "value_label": "Feeder Load",
+                      "value_unit": "kW",
+                      "series_colors": {
+                        "From (Raw kW)": "#f97316",
+                        "From (Bandaged kW)": "#38bdf8",
+                        "To (Raw kW)": "#f43f5e",
+                        "To (Bandaged kW)": "#34d399",
+                        "Switched-Zone AMI (kW)": "#c084fc"
+                      }
+                    },
+                    "datasets": [],
+                    "format": "plotly",
+                    "scope": "entity",
+                    "width": 740,
+                    "height": 420
+                  },
+                  "entityId": "sw_35_20251218_1300",
+                  "entityName": "#35 WeyCo Fdr REC-954 \u2192 Short Mtn Fdr REC-961 (2,452 kW)"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "sort_order": 37,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Event #36 (2026-01-05 15:00 UTC): 626 kW shifted from Mohawk Fdr BKR-403 to Green Island Fdr REC-968 for 10 hours (conservation=0.90, mirror correlation=-0.73, confidence=0.80). Compare Raw vs. Bandaged traces to confirm whether the switching jump is cleanly removed.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Confirm if event sw_36_20260105_1500 is a true load transfer or an outage.",
+        "List all other switching events between Mohawk Fdr BKR-403 and Green Island Fdr REC-968."
+      ],
+      "perspective": {
+        "name": "Switch Audit #36: sw_36_20260105_1500",
+        "description": "",
+        "config": {
+          "version": 1,
+          "mapView": {
+            "latitude": 44.08,
+            "longitude": -123.15,
+            "zoom": 9.8,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "chartFrames": [
+            {
+              "kind": "scenario",
+              "anchorMode": "floating",
+              "charts": [
+                {
+                  "extName": "nlr-flf",
+                  "chartName": "epud_switching_event_audit",
+                  "chartSpec": {
+                    "name": "epud_switching_event_audit",
+                    "display_name": "Feeder Load Switching Audit (Raw vs. Bandaged)",
+                    "chart_type": "line",
+                    "chart_options": {
+                      "time_axis": "timestamp",
+                      "value_label": "Feeder Load",
+                      "value_unit": "kW",
+                      "series_colors": {
+                        "From (Raw kW)": "#f97316",
+                        "From (Bandaged kW)": "#38bdf8",
+                        "To (Raw kW)": "#f43f5e",
+                        "To (Bandaged kW)": "#34d399",
+                        "Switched-Zone AMI (kW)": "#c084fc"
+                      }
+                    },
+                    "datasets": [],
+                    "format": "plotly",
+                    "scope": "entity",
+                    "width": 740,
+                    "height": 420
+                  },
+                  "entityId": "sw_36_20260105_1500",
+                  "entityName": "#36 Mohawk Fdr BKR-403 \u2192 Green Island Fdr REC-968 (626 kW)"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "sort_order": 38,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Event #37 (2026-01-06 20:00 UTC): 1,518 kW shifted from Vogt Rd Fdr REC-935 to Junction City Fdr REC-934 for 3 hours (conservation=0.74, mirror correlation=-0.94, confidence=0.86). Compare Raw vs. Bandaged traces to confirm whether the switching jump is cleanly removed.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Confirm if event sw_37_20260106_2000 is a true load transfer or an outage.",
+        "List all other switching events between Vogt Rd Fdr REC-935 and Junction City Fdr REC-934."
+      ],
+      "perspective": {
+        "name": "Switch Audit #37: sw_37_20260106_2000",
+        "description": "",
+        "config": {
+          "version": 1,
+          "mapView": {
+            "latitude": 44.08,
+            "longitude": -123.15,
+            "zoom": 9.8,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "chartFrames": [
+            {
+              "kind": "scenario",
+              "anchorMode": "floating",
+              "charts": [
+                {
+                  "extName": "nlr-flf",
+                  "chartName": "epud_switching_event_audit",
+                  "chartSpec": {
+                    "name": "epud_switching_event_audit",
+                    "display_name": "Feeder Load Switching Audit (Raw vs. Bandaged)",
+                    "chart_type": "line",
+                    "chart_options": {
+                      "time_axis": "timestamp",
+                      "value_label": "Feeder Load",
+                      "value_unit": "kW",
+                      "series_colors": {
+                        "From (Raw kW)": "#f97316",
+                        "From (Bandaged kW)": "#38bdf8",
+                        "To (Raw kW)": "#f43f5e",
+                        "To (Bandaged kW)": "#34d399",
+                        "Switched-Zone AMI (kW)": "#c084fc"
+                      }
+                    },
+                    "datasets": [],
+                    "format": "plotly",
+                    "scope": "entity",
+                    "width": 740,
+                    "height": 420
+                  },
+                  "entityId": "sw_37_20260106_2000",
+                  "entityName": "#37 Vogt Rd Fdr REC-935 \u2192 Junction City Fdr REC-934 (1,518 kW)"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "sort_order": 39,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Event #38 (2026-01-20 19:00 UTC): 965 kW shifted from Vogt Rd Fdr REC-935 to Junction City Fdr REC-934 for 4 hours (conservation=0.76, mirror correlation=-0.89, confidence=0.85). Compare Raw vs. Bandaged traces to confirm whether the switching jump is cleanly removed.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Confirm if event sw_38_20260120_1900 is a true load transfer or an outage.",
+        "List all other switching events between Vogt Rd Fdr REC-935 and Junction City Fdr REC-934."
+      ],
+      "perspective": {
+        "name": "Switch Audit #38: sw_38_20260120_1900",
+        "description": "",
+        "config": {
+          "version": 1,
+          "mapView": {
+            "latitude": 44.08,
+            "longitude": -123.15,
+            "zoom": 9.8,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "chartFrames": [
+            {
+              "kind": "scenario",
+              "anchorMode": "floating",
+              "charts": [
+                {
+                  "extName": "nlr-flf",
+                  "chartName": "epud_switching_event_audit",
+                  "chartSpec": {
+                    "name": "epud_switching_event_audit",
+                    "display_name": "Feeder Load Switching Audit (Raw vs. Bandaged)",
+                    "chart_type": "line",
+                    "chart_options": {
+                      "time_axis": "timestamp",
+                      "value_label": "Feeder Load",
+                      "value_unit": "kW",
+                      "series_colors": {
+                        "From (Raw kW)": "#f97316",
+                        "From (Bandaged kW)": "#38bdf8",
+                        "To (Raw kW)": "#f43f5e",
+                        "To (Bandaged kW)": "#34d399",
+                        "Switched-Zone AMI (kW)": "#c084fc"
+                      }
+                    },
+                    "datasets": [],
+                    "format": "plotly",
+                    "scope": "entity",
+                    "width": 740,
+                    "height": 420
+                  },
+                  "entityId": "sw_38_20260120_1900",
+                  "entityName": "#38 Vogt Rd Fdr REC-935 \u2192 Junction City Fdr REC-934 (965 kW)"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "sort_order": 40,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Event #39 (2026-01-28 18:00 UTC): 3,894 kW shifted from Veneta Fdr REC-941 to Jeans Rd Fdr REC-942 for 4 hours (conservation=0.98, mirror correlation=-1.00, confidence=0.99). Compare Raw vs. Bandaged traces to confirm whether the switching jump is cleanly removed.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Confirm if event sw_39_20260128_1800 is a true load transfer or an outage.",
+        "List all other switching events between Veneta Fdr REC-941 and Jeans Rd Fdr REC-942."
+      ],
+      "perspective": {
+        "name": "Switch Audit #39: sw_39_20260128_1800",
+        "description": "",
+        "config": {
+          "version": 1,
+          "mapView": {
+            "latitude": 44.08,
+            "longitude": -123.15,
+            "zoom": 9.8,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "chartFrames": [
+            {
+              "kind": "scenario",
+              "anchorMode": "floating",
+              "charts": [
+                {
+                  "extName": "nlr-flf",
+                  "chartName": "epud_switching_event_audit",
+                  "chartSpec": {
+                    "name": "epud_switching_event_audit",
+                    "display_name": "Feeder Load Switching Audit (Raw vs. Bandaged)",
+                    "chart_type": "line",
+                    "chart_options": {
+                      "time_axis": "timestamp",
+                      "value_label": "Feeder Load",
+                      "value_unit": "kW",
+                      "series_colors": {
+                        "From (Raw kW)": "#f97316",
+                        "From (Bandaged kW)": "#38bdf8",
+                        "To (Raw kW)": "#f43f5e",
+                        "To (Bandaged kW)": "#34d399",
+                        "Switched-Zone AMI (kW)": "#c084fc"
+                      }
+                    },
+                    "datasets": [],
+                    "format": "plotly",
+                    "scope": "entity",
+                    "width": 740,
+                    "height": 420
+                  },
+                  "entityId": "sw_39_20260128_1800",
+                  "entityName": "#39 Veneta Fdr REC-941 \u2192 Jeans Rd Fdr REC-942 (3,894 kW)"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "sort_order": 41,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Event #40 (2026-02-11 17:00 UTC): 3,207 kW shifted from Short Mtn Fdr REC-961 to Pleasant Hill Fdr BKR-416 for 5 hours (conservation=0.88, mirror correlation=-0.88, confidence=0.83). Compare Raw vs. Bandaged traces to confirm whether the switching jump is cleanly removed.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Confirm if event sw_40_20260211_1700 is a true load transfer or an outage.",
+        "List all other switching events between Short Mtn Fdr REC-961 and Pleasant Hill Fdr BKR-416."
+      ],
+      "perspective": {
+        "name": "Switch Audit #40: sw_40_20260211_1700",
+        "description": "",
+        "config": {
+          "version": 1,
+          "mapView": {
+            "latitude": 44.08,
+            "longitude": -123.15,
+            "zoom": 9.8,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "chartFrames": [
+            {
+              "kind": "scenario",
+              "anchorMode": "floating",
+              "charts": [
+                {
+                  "extName": "nlr-flf",
+                  "chartName": "epud_switching_event_audit",
+                  "chartSpec": {
+                    "name": "epud_switching_event_audit",
+                    "display_name": "Feeder Load Switching Audit (Raw vs. Bandaged)",
+                    "chart_type": "line",
+                    "chart_options": {
+                      "time_axis": "timestamp",
+                      "value_label": "Feeder Load",
+                      "value_unit": "kW",
+                      "series_colors": {
+                        "From (Raw kW)": "#f97316",
+                        "From (Bandaged kW)": "#38bdf8",
+                        "To (Raw kW)": "#f43f5e",
+                        "To (Bandaged kW)": "#34d399",
+                        "Switched-Zone AMI (kW)": "#c084fc"
+                      }
+                    },
+                    "datasets": [],
+                    "format": "plotly",
+                    "scope": "entity",
+                    "width": 740,
+                    "height": 420
+                  },
+                  "entityId": "sw_40_20260211_1700",
+                  "entityName": "#40 Short Mtn Fdr REC-961 \u2192 Pleasant Hill Fdr BKR-416 (3,207 kW)"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "sort_order": 42,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Event #41 (2026-02-25 14:00 UTC): 895 kW shifted from Mohawk Fdr BKR-403 to Green Island Fdr REC-968 for 11 hours (conservation=0.86, mirror correlation=-0.72, confidence=0.80). Compare Raw vs. Bandaged traces to confirm whether the switching jump is cleanly removed.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Confirm if event sw_41_20260225_1400 is a true load transfer or an outage.",
+        "List all other switching events between Mohawk Fdr BKR-403 and Green Island Fdr REC-968."
+      ],
+      "perspective": {
+        "name": "Switch Audit #41: sw_41_20260225_1400",
+        "description": "",
+        "config": {
+          "version": 1,
+          "mapView": {
+            "latitude": 44.08,
+            "longitude": -123.15,
+            "zoom": 9.8,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "chartFrames": [
+            {
+              "kind": "scenario",
+              "anchorMode": "floating",
+              "charts": [
+                {
+                  "extName": "nlr-flf",
+                  "chartName": "epud_switching_event_audit",
+                  "chartSpec": {
+                    "name": "epud_switching_event_audit",
+                    "display_name": "Feeder Load Switching Audit (Raw vs. Bandaged)",
+                    "chart_type": "line",
+                    "chart_options": {
+                      "time_axis": "timestamp",
+                      "value_label": "Feeder Load",
+                      "value_unit": "kW",
+                      "series_colors": {
+                        "From (Raw kW)": "#f97316",
+                        "From (Bandaged kW)": "#38bdf8",
+                        "To (Raw kW)": "#f43f5e",
+                        "To (Bandaged kW)": "#34d399",
+                        "Switched-Zone AMI (kW)": "#c084fc"
+                      }
+                    },
+                    "datasets": [],
+                    "format": "plotly",
+                    "scope": "entity",
+                    "width": 740,
+                    "height": 420
+                  },
+                  "entityId": "sw_41_20260225_1400",
+                  "entityName": "#41 Mohawk Fdr BKR-403 \u2192 Green Island Fdr REC-968 (895 kW)"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "sort_order": 43,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Event #42 (2026-03-10 17:00 UTC): 3,110 kW shifted from Dexter Fdr BKR-414 to Pleasant Hill Fdr BKR-416 for 4 hours (conservation=0.82, mirror correlation=-0.98, confidence=0.82). Compare Raw vs. Bandaged traces to confirm whether the switching jump is cleanly removed.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Confirm if event sw_42_20260310_1700 is a true load transfer or an outage.",
+        "List all other switching events between Dexter Fdr BKR-414 and Pleasant Hill Fdr BKR-416."
+      ],
+      "perspective": {
+        "name": "Switch Audit #42: sw_42_20260310_1700",
+        "description": "",
+        "config": {
+          "version": 1,
+          "mapView": {
+            "latitude": 44.08,
+            "longitude": -123.15,
+            "zoom": 9.8,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "chartFrames": [
+            {
+              "kind": "scenario",
+              "anchorMode": "floating",
+              "charts": [
+                {
+                  "extName": "nlr-flf",
+                  "chartName": "epud_switching_event_audit",
+                  "chartSpec": {
+                    "name": "epud_switching_event_audit",
+                    "display_name": "Feeder Load Switching Audit (Raw vs. Bandaged)",
+                    "chart_type": "line",
+                    "chart_options": {
+                      "time_axis": "timestamp",
+                      "value_label": "Feeder Load",
+                      "value_unit": "kW",
+                      "series_colors": {
+                        "From (Raw kW)": "#f97316",
+                        "From (Bandaged kW)": "#38bdf8",
+                        "To (Raw kW)": "#f43f5e",
+                        "To (Bandaged kW)": "#34d399",
+                        "Switched-Zone AMI (kW)": "#c084fc"
+                      }
+                    },
+                    "datasets": [],
+                    "format": "plotly",
+                    "scope": "entity",
+                    "width": 740,
+                    "height": 420
+                  },
+                  "entityId": "sw_42_20260310_1700",
+                  "entityName": "#42 Dexter Fdr BKR-414 \u2192 Pleasant Hill Fdr BKR-416 (3,110 kW)"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "sort_order": 44,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Event #43 (2026-03-17 17:00 UTC): 1,296 kW shifted from Pleasant Hill Fdr BKR-416 to Dexter Fdr BKR-414 for 4 hours (conservation=0.76, mirror correlation=-0.95, confidence=0.85). Compare Raw vs. Bandaged traces to confirm whether the switching jump is cleanly removed.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Confirm if event sw_43_20260317_1700 is a true load transfer or an outage.",
+        "List all other switching events between Pleasant Hill Fdr BKR-416 and Dexter Fdr BKR-414."
+      ],
+      "perspective": {
+        "name": "Switch Audit #43: sw_43_20260317_1700",
+        "description": "",
+        "config": {
+          "version": 1,
+          "mapView": {
+            "latitude": 44.08,
+            "longitude": -123.15,
+            "zoom": 9.8,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "chartFrames": [
+            {
+              "kind": "scenario",
+              "anchorMode": "floating",
+              "charts": [
+                {
+                  "extName": "nlr-flf",
+                  "chartName": "epud_switching_event_audit",
+                  "chartSpec": {
+                    "name": "epud_switching_event_audit",
+                    "display_name": "Feeder Load Switching Audit (Raw vs. Bandaged)",
+                    "chart_type": "line",
+                    "chart_options": {
+                      "time_axis": "timestamp",
+                      "value_label": "Feeder Load",
+                      "value_unit": "kW",
+                      "series_colors": {
+                        "From (Raw kW)": "#f97316",
+                        "From (Bandaged kW)": "#38bdf8",
+                        "To (Raw kW)": "#f43f5e",
+                        "To (Bandaged kW)": "#34d399",
+                        "Switched-Zone AMI (kW)": "#c084fc"
+                      }
+                    },
+                    "datasets": [],
+                    "format": "plotly",
+                    "scope": "entity",
+                    "width": 740,
+                    "height": 420
+                  },
+                  "entityId": "sw_43_20260317_1700",
+                  "entityName": "#43 Pleasant Hill Fdr BKR-416 \u2192 Dexter Fdr BKR-414 (1,296 kW)"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "sort_order": 45,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Event #44 (2026-03-18 14:00 UTC): 3,547 kW shifted from Dale Kuni Fdr REC-962 to Pleasant Hill Fdr BKR-416 for 7 hours (conservation=0.95, mirror correlation=-0.98, confidence=0.95). Compare Raw vs. Bandaged traces to confirm whether the switching jump is cleanly removed.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Confirm if event sw_44_20260318_1400 is a true load transfer or an outage.",
+        "List all other switching events between Dale Kuni Fdr REC-962 and Pleasant Hill Fdr BKR-416."
+      ],
+      "perspective": {
+        "name": "Switch Audit #44: sw_44_20260318_1400",
+        "description": "",
+        "config": {
+          "version": 1,
+          "mapView": {
+            "latitude": 44.08,
+            "longitude": -123.15,
+            "zoom": 9.8,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "chartFrames": [
+            {
+              "kind": "scenario",
+              "anchorMode": "floating",
+              "charts": [
+                {
+                  "extName": "nlr-flf",
+                  "chartName": "epud_switching_event_audit",
+                  "chartSpec": {
+                    "name": "epud_switching_event_audit",
+                    "display_name": "Feeder Load Switching Audit (Raw vs. Bandaged)",
+                    "chart_type": "line",
+                    "chart_options": {
+                      "time_axis": "timestamp",
+                      "value_label": "Feeder Load",
+                      "value_unit": "kW",
+                      "series_colors": {
+                        "From (Raw kW)": "#f97316",
+                        "From (Bandaged kW)": "#38bdf8",
+                        "To (Raw kW)": "#f43f5e",
+                        "To (Bandaged kW)": "#34d399",
+                        "Switched-Zone AMI (kW)": "#c084fc"
+                      }
+                    },
+                    "datasets": [],
+                    "format": "plotly",
+                    "scope": "entity",
+                    "width": 740,
+                    "height": 420
+                  },
+                  "entityId": "sw_44_20260318_1400",
+                  "entityName": "#44 Dale Kuni Fdr REC-962 \u2192 Pleasant Hill Fdr BKR-416 (3,547 kW)"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "sort_order": 46,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Event #45 (2026-05-17 14:00 UTC): 656 kW shifted from Green Island Fdr REC-968 to Marcola Fdr BKR-404 for 12 hours (conservation=0.86, mirror correlation=-0.85, confidence=0.86). Compare Raw vs. Bandaged traces to confirm whether the switching jump is cleanly removed.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Confirm if event sw_45_20260517_1400 is a true load transfer or an outage.",
+        "List all other switching events between Green Island Fdr REC-968 and Marcola Fdr BKR-404."
+      ],
+      "perspective": {
+        "name": "Switch Audit #45: sw_45_20260517_1400",
+        "description": "",
+        "config": {
+          "version": 1,
+          "mapView": {
+            "latitude": 44.08,
+            "longitude": -123.15,
+            "zoom": 9.8,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "chartFrames": [
+            {
+              "kind": "scenario",
+              "anchorMode": "floating",
+              "charts": [
+                {
+                  "extName": "nlr-flf",
+                  "chartName": "epud_switching_event_audit",
+                  "chartSpec": {
+                    "name": "epud_switching_event_audit",
+                    "display_name": "Feeder Load Switching Audit (Raw vs. Bandaged)",
+                    "chart_type": "line",
+                    "chart_options": {
+                      "time_axis": "timestamp",
+                      "value_label": "Feeder Load",
+                      "value_unit": "kW",
+                      "series_colors": {
+                        "From (Raw kW)": "#f97316",
+                        "From (Bandaged kW)": "#38bdf8",
+                        "To (Raw kW)": "#f43f5e",
+                        "To (Bandaged kW)": "#34d399",
+                        "Switched-Zone AMI (kW)": "#c084fc"
+                      }
+                    },
+                    "datasets": [],
+                    "format": "plotly",
+                    "scope": "entity",
+                    "width": 740,
+                    "height": 420
+                  },
+                  "entityId": "sw_45_20260517_1400",
+                  "entityName": "#45 Green Island Fdr REC-968 \u2192 Marcola Fdr BKR-404 (656 kW)"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "sort_order": 47,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Event #46 (2026-07-07 16:00 UTC): 1,407 kW shifted from Walker Fdr REC-951 to Dale Kuni Fdr REC-962 for 5 hours (conservation=0.97, mirror correlation=-0.94, confidence=0.96). Compare Raw vs. Bandaged traces to confirm whether the switching jump is cleanly removed.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Confirm if event sw_46_20260707_1600 is a true load transfer or an outage.",
+        "List all other switching events between Walker Fdr REC-951 and Dale Kuni Fdr REC-962."
+      ],
+      "perspective": {
+        "name": "Switch Audit #46: sw_46_20260707_1600",
+        "description": "",
+        "config": {
+          "version": 1,
+          "mapView": {
+            "latitude": 44.08,
+            "longitude": -123.15,
+            "zoom": 9.8,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "chartFrames": [
+            {
+              "kind": "scenario",
+              "anchorMode": "floating",
+              "charts": [
+                {
+                  "extName": "nlr-flf",
+                  "chartName": "epud_switching_event_audit",
+                  "chartSpec": {
+                    "name": "epud_switching_event_audit",
+                    "display_name": "Feeder Load Switching Audit (Raw vs. Bandaged)",
+                    "chart_type": "line",
+                    "chart_options": {
+                      "time_axis": "timestamp",
+                      "value_label": "Feeder Load",
+                      "value_unit": "kW",
+                      "series_colors": {
+                        "From (Raw kW)": "#f97316",
+                        "From (Bandaged kW)": "#38bdf8",
+                        "To (Raw kW)": "#f43f5e",
+                        "To (Bandaged kW)": "#34d399",
+                        "Switched-Zone AMI (kW)": "#c084fc"
+                      }
+                    },
+                    "datasets": [],
+                    "format": "plotly",
+                    "scope": "entity",
+                    "width": 740,
+                    "height": 420
+                  },
+                  "entityId": "sw_46_20260707_1600",
+                  "entityName": "#46 Walker Fdr REC-951 \u2192 Dale Kuni Fdr REC-962 (1,407 kW)"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "sort_order": 48,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Event #47 (2026-07-08 18:00 UTC): 1,444 kW shifted from Walker Fdr REC-951 to Dale Kuni Fdr REC-962 for 4 hours (conservation=0.86, mirror correlation=-0.88, confidence=0.90). Compare Raw vs. Bandaged traces to confirm whether the switching jump is cleanly removed.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Confirm if event sw_47_20260708_1800 is a true load transfer or an outage.",
+        "List all other switching events between Walker Fdr REC-951 and Dale Kuni Fdr REC-962."
+      ],
+      "perspective": {
+        "name": "Switch Audit #47: sw_47_20260708_1800",
+        "description": "",
+        "config": {
+          "version": 1,
+          "mapView": {
+            "latitude": 44.08,
+            "longitude": -123.15,
+            "zoom": 9.8,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "chartFrames": [
+            {
+              "kind": "scenario",
+              "anchorMode": "floating",
+              "charts": [
+                {
+                  "extName": "nlr-flf",
+                  "chartName": "epud_switching_event_audit",
+                  "chartSpec": {
+                    "name": "epud_switching_event_audit",
+                    "display_name": "Feeder Load Switching Audit (Raw vs. Bandaged)",
+                    "chart_type": "line",
+                    "chart_options": {
+                      "time_axis": "timestamp",
+                      "value_label": "Feeder Load",
+                      "value_unit": "kW",
+                      "series_colors": {
+                        "From (Raw kW)": "#f97316",
+                        "From (Bandaged kW)": "#38bdf8",
+                        "To (Raw kW)": "#f43f5e",
+                        "To (Bandaged kW)": "#34d399",
+                        "Switched-Zone AMI (kW)": "#c084fc"
+                      }
+                    },
+                    "datasets": [],
+                    "format": "plotly",
+                    "scope": "entity",
+                    "width": 740,
+                    "height": 420
+                  },
+                  "entityId": "sw_47_20260708_1800",
+                  "entityName": "#47 Walker Fdr REC-951 \u2192 Dale Kuni Fdr REC-962 (1,444 kW)"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "sort_order": 49,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Event #48 (2026-07-09 15:00 UTC): 1,776 kW shifted from Walker Fdr REC-951 to Dale Kuni Fdr REC-962 for 8 hours (conservation=0.85, mirror correlation=-0.86, confidence=0.88). Compare Raw vs. Bandaged traces to confirm whether the switching jump is cleanly removed.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Confirm if event sw_48_20260709_1500 is a true load transfer or an outage.",
+        "List all other switching events between Walker Fdr REC-951 and Dale Kuni Fdr REC-962."
+      ],
+      "perspective": {
+        "name": "Switch Audit #48: sw_48_20260709_1500",
+        "description": "",
+        "config": {
+          "version": 1,
+          "mapView": {
+            "latitude": 44.08,
+            "longitude": -123.15,
+            "zoom": 9.8,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "chartFrames": [
+            {
+              "kind": "scenario",
+              "anchorMode": "floating",
+              "charts": [
+                {
+                  "extName": "nlr-flf",
+                  "chartName": "epud_switching_event_audit",
+                  "chartSpec": {
+                    "name": "epud_switching_event_audit",
+                    "display_name": "Feeder Load Switching Audit (Raw vs. Bandaged)",
+                    "chart_type": "line",
+                    "chart_options": {
+                      "time_axis": "timestamp",
+                      "value_label": "Feeder Load",
+                      "value_unit": "kW",
+                      "series_colors": {
+                        "From (Raw kW)": "#f97316",
+                        "From (Bandaged kW)": "#38bdf8",
+                        "To (Raw kW)": "#f43f5e",
+                        "To (Bandaged kW)": "#34d399",
+                        "Switched-Zone AMI (kW)": "#c084fc"
+                      }
+                    },
+                    "datasets": [],
+                    "format": "plotly",
+                    "scope": "entity",
+                    "width": 740,
+                    "height": 420
+                  },
+                  "entityId": "sw_48_20260709_1500",
+                  "entityName": "#48 Walker Fdr REC-951 \u2192 Dale Kuni Fdr REC-962 (1,776 kW)"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "sort_order": 50,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Event #49 (2026-07-09 20:00 UTC): 1,820 kW shifted from Junction City Fdr REC-934 to Cheshire Fdr REC-933 for 5 hours (conservation=0.84, mirror correlation=-0.87, confidence=0.86). Compare Raw vs. Bandaged traces to confirm whether the switching jump is cleanly removed.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Confirm if event sw_49_20260709_2000 is a true load transfer or an outage.",
+        "List all other switching events between Junction City Fdr REC-934 and Cheshire Fdr REC-933."
+      ],
+      "perspective": {
+        "name": "Switch Audit #49: sw_49_20260709_2000",
+        "description": "",
+        "config": {
+          "version": 1,
+          "mapView": {
+            "latitude": 44.08,
+            "longitude": -123.15,
+            "zoom": 9.8,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "chartFrames": [
+            {
+              "kind": "scenario",
+              "anchorMode": "floating",
+              "charts": [
+                {
+                  "extName": "nlr-flf",
+                  "chartName": "epud_switching_event_audit",
+                  "chartSpec": {
+                    "name": "epud_switching_event_audit",
+                    "display_name": "Feeder Load Switching Audit (Raw vs. Bandaged)",
+                    "chart_type": "line",
+                    "chart_options": {
+                      "time_axis": "timestamp",
+                      "value_label": "Feeder Load",
+                      "value_unit": "kW",
+                      "series_colors": {
+                        "From (Raw kW)": "#f97316",
+                        "From (Bandaged kW)": "#38bdf8",
+                        "To (Raw kW)": "#f43f5e",
+                        "To (Bandaged kW)": "#34d399",
+                        "Switched-Zone AMI (kW)": "#c084fc"
+                      }
+                    },
+                    "datasets": [],
+                    "format": "plotly",
+                    "scope": "entity",
+                    "width": 740,
+                    "height": 420
+                  },
+                  "entityId": "sw_49_20260709_2000",
+                  "entityName": "#49 Junction City Fdr REC-934 \u2192 Cheshire Fdr REC-933 (1,820 kW)"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "requirements": {
+    "extensions": [],
+    "scenarios": [],
+    "layers": []
+  }
+}

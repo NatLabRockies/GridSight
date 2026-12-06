@@ -2,6 +2,7 @@ import { useMemo, useRef } from 'react';
 import Box from '@mui/material/Box';
 import VegaLiteRenderer from './VegaLiteRenderer.jsx';
 import { windowedView } from '../../lib/entityTimeseries.js';
+import { formatUnitDisplay } from '../../lib/unitArrow.js';
 
 // Vega-Lite paints a y-axis label band on the left and some breathing room
 // on the right. Approximate widths so click→timestamp math doesn't drift
@@ -65,7 +66,7 @@ export default function TimeseriesChart({
             y: {
               field: 'value',
               type: 'quantitative',
-              axis: { title: 'MW' },
+              axis: { title: formatUnitDisplay(timeseries?.unit) || '' },
             },
           },
         },

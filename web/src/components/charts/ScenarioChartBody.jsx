@@ -22,6 +22,11 @@ import { useTheme } from '@mui/material/styles';
 import { fetchChartData, fetchExtensionCharts, setInputControl } from '../../lib/loaders.js';
 import { reportError } from '../../lib/errorReporter.js';
 import { getChartComponent } from '../../lib/chartRegistry.js';
+import {
+  compatibleDisplayUnits,
+  formatUnitDisplay,
+  getUnitArrowRuntime,
+} from '../../lib/unitArrow.js';
 
 // Process-level cache for scenario chart data. Re-mounts (e.g. docking a
 // floating frame causes re-parenting → remount) otherwise re-fetch, which
@@ -185,14 +190,62 @@ export default function ScenarioChartBody({
     || spec.chart_options?.series_colors
     || {};
   const hasPartitioning = !!partitionAxis;
-  // Unit only applies to MW-family charts; others (loading %, etc.) ignore it.
-  const valueUnit = spec.chart_options?.value_unit;
-  const unitApplies = !valueUnit || ['MW', 'GW', 'TW'].includes(valueUnit);
-  const effectiveUnit = unitApplies ? unit : undefined;
+  // Unit applies whenever the chart's declared unit has compatible display
+  // units (e.g., MW <-> GW <-> TW <-> kUS_household_power). Non-convertible
+  // units like '%' ignore the toolbar unit selector.
+  const valueUnit = spec.chart_options?.value_unit || (isScrubber ? 'MW' : null);
+  const compatUnits = useMemo(() => compatibleDisplayUnits(valueUnit), [valueUnit]);
+  const unitApplies = compatUnits.length > 1 && (!unit || compatUnits.includes(unit));
+  const targetUnit = unitApplies ? (unit || valueUnit) : valueUnit;
 
   const valueAxis = spec.chart_options?.value_axis || 'value';
   const timeAxis = spec.chart_options?.time_axis || 'timestamp';
   const canonicalOrder = spec.chart_options?.category_order;
+
+  // Client-side UnitArrow WASM conversion whenever the user picks a different
+  // display unit (e.g., MW -> kUS_household_power "k Households").
+  const [convertedData, setConvertedData] = useState(null);
+  const [convertedUnit, setConvertedUnit] = useState(null);
+
+  useEffect(() => {
+    if (!Array.isArray(data) || !data.length || !valueUnit || !targetUnit || targetUnit === valueUnit) {
+      setConvertedData(null);
+      setConvertedUnit(null);
+      return;
+    }
+    let cancelled = false;
+    getUnitArrowRuntime()
+      .then((ua) => {
+        if (cancelled) return;
+        const rawVals = data.map((row) => Number(row?.[valueAxis]));
+        const res = ua.convertArray(rawVals, valueUnit, targetUnit);
+        if (res.ok) {
+          const nextRows = data.map((row, i) => ({
+            ...row,
+            [valueAxis]: res.values[i],
+          }));
+          setConvertedData(nextRows);
+          setConvertedUnit(targetUnit);
+        } else {
+          console.warn('[ScenarioChartBody] UnitArrow conversion failed:', res);
+          setConvertedData(null);
+          setConvertedUnit(null);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          console.warn('[ScenarioChartBody] UnitArrow WASM unavailable:', err);
+          setConvertedData(null);
+          setConvertedUnit(null);
+        }
+      });
+    return () => { cancelled = true; };
+  }, [data, valueAxis, valueUnit, targetUnit]);
+
+  const activeData = (convertedData && convertedUnit === targetUnit) ? convertedData : data;
+  const activeUnit = (convertedData && convertedUnit === targetUnit) ? convertedUnit : valueUnit;
+  const isUnitConverted = !!(convertedData && convertedUnit === targetUnit);
+  const effectiveUnit = activeUnit ? formatUnitDisplay(activeUnit) : undefined;
 
   // Local hour-precision timestamp array, derived from the chart's data.
   // We need this to compute the playhead time correctly — see clock.js.
@@ -305,7 +358,7 @@ export default function ScenarioChartBody({
           <Box sx={{ flex: 1, minHeight: 0, position: 'relative' }}>
             <Suspense fallback={<Box sx={{ p: 2 }}><CircularProgress size={20} /></Box>}>
               <ChartComponent
-                data={data}
+                data={activeData}
                 chartOptions={spec.chart_options || {}}
                 chartSpec={spec}
                 clockState={clockState}
@@ -314,6 +367,7 @@ export default function ScenarioChartBody({
                 displayMode={displayMode}
                 windowSize={windowSize}
                 unit={effectiveUnit}
+                unitConverted={isUnitConverted}
                 stackOrder={stackOrder}
                 orderedCategories={orderedCategories}
                 hiddenCategories={hiddenCategories}

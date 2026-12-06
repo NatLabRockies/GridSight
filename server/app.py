@@ -293,6 +293,7 @@ from routes import (  # noqa: E402
     preferences,
     projects,
     sync,
+    units,
     workflows,
 )
 
@@ -321,6 +322,7 @@ app.include_router(preferences.router)
 app.include_router(ai.router)
 app.include_router(sync.router)
 app.include_router(lineage.router)
+app.include_router(units.router)
 # /health + catch-all /api/{project}/{scenario} must be last — the
 # catch-all would otherwise swallow any /api/<resource>/<id> request.
 app.include_router(misc.router)

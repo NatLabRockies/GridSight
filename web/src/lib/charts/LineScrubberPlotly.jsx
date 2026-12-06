@@ -38,6 +38,7 @@ export default function LineScrubberPlotly({
   displayMode = 'full',
   windowSize = 24,
   unit,
+  unitConverted = false,
   hiddenCategories = null,
   width = 600,
   height = 300,
@@ -81,7 +82,7 @@ export default function LineScrubberPlotly({
   const seriesColors = chartOptions.series_colors || {};
   const yAxisName = chartOptions.y_axis_name || unit || chartOptions.value_unit || '';
   const effectiveUnit = unit || chartOptions.value_unit || 'MW';
-  const unitDivisor = UNIT_DIVISORS[effectiveUnit] ?? 1;
+  const unitDivisor = unitConverted ? 1 : (UNIT_DIVISORS[effectiveUnit] ?? 1);
   const unitDecimals = UNIT_DECIMALS[effectiveUnit] ?? 2;
 
   const { traces, sortedTimestampMs, yMax, yMin, signedArea, isSingleSeries, tsRange } = useMemo(() => {
@@ -103,8 +104,6 @@ export default function LineScrubberPlotly({
     }
 
     const tsSorted = Array.from(tsSeen).sort((a, b) => a - b);
-    const roundFactor = 10 ** unitDecimals;
-    const round = (v) => Math.round(v * roundFactor) / roundFactor;
 
     let observedMax = 0;
     let observedMin = 0;
@@ -114,6 +113,12 @@ export default function LineScrubberPlotly({
         if (v < observedMin) observedMin = v;
       }
     }
+    const maxAbs = Math.max(Math.abs(observedMax), Math.abs(observedMin));
+    const adaptiveDecimals = maxAbs > 0 && maxAbs < 1
+      ? Math.min(6, Math.max(unitDecimals, Math.ceil(-Math.log10(maxAbs)) + 2))
+      : unitDecimals;
+    const roundFactor = 10 ** adaptiveDecimals;
+    const round = (v) => Math.round(v * roundFactor) / roundFactor;
     const isSingle = !seriesAxis;
     const autoSigned = observedMin < 0;
     const signed = chartOptions.signed_area !== undefined
