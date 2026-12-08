@@ -1,0 +1,582 @@
+{
+  "format": "gridsight.story",
+  "version": 2,
+  "story": {
+    "name": "EPUD 22.3k-Meter End-Use Disaggregation & 2035 Planning",
+    "description": "Chart-only (no-GIS) time-series workspace featuring a Dual-Chart Magnifying Glass over 20 months of occupancy-gated EPUD bottom-up projections (May 2024 \u2013 Dec 2025), pure raw hourly AMI sums (2,232 pulled hours), and seasonal Winter/Summer comparisons.",
+    "guiding_prompt": "You are walking a distribution planning engineer through EPUD's bottom-up 22,366-socket end-use load disaggregation inside GridSight's Chart-Only Workspace. Highlight the interactive Magnifying Glass over the 20-month horizon, pure measured AMI vs SCADA reconciliation (2.73% line losses), Heat Pump <=35F Aux Strip winter peaks, and school-out summer cooling dynamics."
+  },
+  "steps": [
+    {
+      "sort_order": 1,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Welcome to GridSight's Chart-Only Workspace! This 100% SCADA-free bottom-up model\u2014trained purely on all 12 months of stitched 2025 AMI (23,431 sockets, 256 stitched meter swaps, SCADA/AMI = 1.0030) with continuous asymmetric RC thermal-envelope storage (36h charge / 10h night-flush), winter solar balance shift, 5 day-types, groundwater DHW, and psychrometrics\u2014achieves 4.13% WAPE (4.04% strictly OOS 2024, R\u00b2 = 0.9585, 2.83 MW RMSE)! Drag the blue magnifying glass to inspect any window in full hourly detail.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "What hour had the highest Heat Pump Aux Strip <=35F load in ext_nlr_flf.bottomup_disagg_hourly?",
+        "Compare SCADA Net Load vs Measured AMI Sum across all 12 months of 2025."
+      ],
+      "perspective": {
+        "name": "EPUD Board \u2014 1. 20-Month Horizon Magnifying Glass",
+        "description": "",
+        "config": {
+          "version": 1,
+          "mapView": {
+            "latitude": 44.08,
+            "longitude": -123.15,
+            "zoom": 9.8,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "chartFrames": [],
+          "chartBoard": {
+            "enabled": true,
+            "layout": "stack",
+            "title": "EPUD System Load Disaggregation \u2014 20-Month Magnifying Glass",
+            "widgets": [
+              {
+                "id": "epud-full-horizon-lens",
+                "title": "Full 20-Month Bottom-Up Projection (May 2024 \u2013 Dec 2025) \u2014 4.13% WAPE (Zero SCADA)",
+                "subtitle": "Stacked end-uses + SCADA Net Load (dark solid) + Complete 12-Mo Measured AMI Sum (emerald solid, 8,759 hrs)",
+                "colSpan": 2,
+                "height": 560,
+                "extName": "nlr-flf",
+                "chartName": "epud_bottomup_enduse_disagg",
+                "entityId": "full_scada_history_2024_2025",
+                "entityName": "Full 20-Month SCADA/AMI History",
+                "chartSpec": {
+                  "name": "epud_bottomup_enduse_disagg",
+                  "display_name": "EPUD Bottom-Up 22.3k-Meter End-Use Disaggregation",
+                  "chart_type": "line",
+                  "chart_options": {
+                    "time_axis": "timestamp",
+                    "value_label": "System Load",
+                    "value_unit": "MW",
+                    "stacked_series": [
+                      "Commercial Baseload (MW)",
+                      "Residential Baseload (MW)",
+                      "Commercial Heating (MW)",
+                      "Electric Baseboard (MW)",
+                      "Heat Pump Compressor (MW)",
+                      "Heat Pump Aux Strip <=35F (MW)",
+                      "Commercial Cooling (MW)",
+                      "Central AC Gas+AC Cooling (MW)",
+                      "Heat Pump Cooling (MW)"
+                    ]
+                  },
+                  "datasets": [],
+                  "format": "plotly",
+                  "scope": "entity",
+                  "width": 900,
+                  "height": 460
+                },
+                "lens": {
+                  "enabled": true,
+                  "start": "2025-01-17T00:00:00Z",
+                  "end": "2025-01-27T00:00:00Z"
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "sort_order": 2,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "A Story chapter can arrange multiple configured widgets in a clean 2-column grid without GIS clutter. Left: Jan 2025 Cold Snap where <=35F Heat Pump Aux Strips surge on top of compressor load. Right: Jul 2025 Heatwave where aux heat drops strictly to 0 MW and residential cooling dominates.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Compare Heat Pump Cooling vs Central AC Gas+AC Cooling during the Jul 2025 heatwave.",
+        "How much did Electric Baseboard contribute at the Jan 2025 peak?"
+      ],
+      "perspective": {
+        "name": "EPUD Board \u2014 2. Winter vs. Summer Side-by-Side",
+        "description": "",
+        "config": {
+          "version": 1,
+          "mapView": {
+            "latitude": 44.08,
+            "longitude": -123.15,
+            "zoom": 9.8,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "chartFrames": [],
+          "chartBoard": {
+            "enabled": true,
+            "layout": "grid-2",
+            "title": "EPUD Extreme Weather Comparison \u2014 Winter vs. Summer 2025",
+            "widgets": [
+              {
+                "id": "epud-win-2025",
+                "title": "Winter Cold Snap (Jan 18\u201325, 2025) \u2014 107.9 MW AMI Peak",
+                "subtitle": "Measured 22.3k AMI end-uses + SCADA Net Load (2.73% distribution losses)",
+                "colSpan": 1,
+                "height": 470,
+                "extName": "nlr-flf",
+                "chartName": "epud_bottomup_enduse_disagg",
+                "entityId": "winter_cold_snap_jan2025",
+                "entityName": "Winter Cold Snap (Jan 18\u201325, 2025)",
+                "chartSpec": {
+                  "name": "epud_bottomup_enduse_disagg",
+                  "display_name": "EPUD Bottom-Up 22.3k-Meter End-Use Disaggregation",
+                  "chart_type": "line",
+                  "chart_options": {
+                    "time_axis": "timestamp",
+                    "value_label": "System Load",
+                    "value_unit": "MW",
+                    "stacked_series": [
+                      "Commercial Baseload (MW)",
+                      "Residential Baseload (MW)",
+                      "Commercial Heating (MW)",
+                      "Electric Baseboard (MW)",
+                      "Heat Pump Compressor (MW)",
+                      "Heat Pump Aux Strip <=35F (MW)",
+                      "Commercial Cooling (MW)",
+                      "Central AC Gas+AC Cooling (MW)",
+                      "Heat Pump Cooling (MW)"
+                    ]
+                  },
+                  "datasets": [],
+                  "format": "plotly",
+                  "scope": "entity",
+                  "width": 900,
+                  "height": 460
+                },
+                "lens": {
+                  "enabled": false,
+                  "start": null,
+                  "end": null
+                }
+              },
+              {
+                "id": "epud-sum-2025",
+                "title": "Summer Heatwave (Jul 11\u201318, 2025) \u2014 82.2 MW AMI Peak",
+                "subtitle": "Heat Pump Cooling + Central AC (Gas+AC) \u2014 0.0 MW Aux Strip Heat",
+                "colSpan": 1,
+                "height": 470,
+                "extName": "nlr-flf",
+                "chartName": "epud_bottomup_enduse_disagg",
+                "entityId": "summer_heatwave_jul2025",
+                "entityName": "Summer Heatwave (Jul 11\u201318, 2025)",
+                "chartSpec": {
+                  "name": "epud_bottomup_enduse_disagg",
+                  "display_name": "EPUD Bottom-Up 22.3k-Meter End-Use Disaggregation",
+                  "chart_type": "line",
+                  "chart_options": {
+                    "time_axis": "timestamp",
+                    "value_label": "System Load",
+                    "value_unit": "MW",
+                    "stacked_series": [
+                      "Commercial Baseload (MW)",
+                      "Residential Baseload (MW)",
+                      "Commercial Heating (MW)",
+                      "Electric Baseboard (MW)",
+                      "Heat Pump Compressor (MW)",
+                      "Heat Pump Aux Strip <=35F (MW)",
+                      "Commercial Cooling (MW)",
+                      "Central AC Gas+AC Cooling (MW)",
+                      "Heat Pump Cooling (MW)"
+                    ]
+                  },
+                  "datasets": [],
+                  "format": "plotly",
+                  "scope": "entity",
+                  "width": 900,
+                  "height": 460
+                },
+                "lens": {
+                  "enabled": false,
+                  "start": null,
+                  "end": null
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "sort_order": 3,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Here the Magnifying Glass is positioned on the July 4\u201312, 2024 heatwave\u2014strictly out-of-sample (no 2024 AMI pulls, so the emerald AMI line is absent). Separating school-out summer C&I baseload, Jul 4\u20135 holiday occupancy, and occupancy-date fleet growth cuts mean bias to -0.33 MW.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Compare peak cooling demand in Jul 2024 vs Jul 2025 in ext_nlr_flf.bottomup_disagg_hourly."
+      ],
+      "perspective": {
+        "name": "EPUD Board \u2014 3. Out-of-Sample Summer 2024 Lens",
+        "description": "",
+        "config": {
+          "version": 1,
+          "mapView": {
+            "latitude": 44.08,
+            "longitude": -123.15,
+            "zoom": 9.8,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "chartFrames": [],
+          "chartBoard": {
+            "enabled": true,
+            "layout": "stack",
+            "title": "Out-of-Sample Backcast \u2014 July 2024 Heatwave",
+            "widgets": [
+              {
+                "id": "epud-jul2024-lens",
+                "title": "Full 20-Month Horizon \u2014 Magnifying Glass Focused on Jul 4\u201312, 2024",
+                "subtitle": "2025-calibrated building profiles projected backward to 2024 vs. actual EPUD SCADA (-0.33 MW bias)",
+                "colSpan": 2,
+                "height": 560,
+                "extName": "nlr-flf",
+                "chartName": "epud_bottomup_enduse_disagg",
+                "entityId": "full_scada_history_2024_2025",
+                "entityName": "July 2024 Out-of-Sample Heatwave",
+                "chartSpec": {
+                  "name": "epud_bottomup_enduse_disagg",
+                  "display_name": "EPUD Bottom-Up 22.3k-Meter End-Use Disaggregation",
+                  "chart_type": "line",
+                  "chart_options": {
+                    "time_axis": "timestamp",
+                    "value_label": "System Load",
+                    "value_unit": "MW",
+                    "stacked_series": [
+                      "Commercial Baseload (MW)",
+                      "Residential Baseload (MW)",
+                      "Commercial Heating (MW)",
+                      "Electric Baseboard (MW)",
+                      "Heat Pump Compressor (MW)",
+                      "Heat Pump Aux Strip <=35F (MW)",
+                      "Commercial Cooling (MW)",
+                      "Central AC Gas+AC Cooling (MW)",
+                      "Heat Pump Cooling (MW)"
+                    ]
+                  },
+                  "datasets": [],
+                  "format": "plotly",
+                  "scope": "entity",
+                  "width": 900,
+                  "height": 460
+                },
+                "lens": {
+                  "enabled": true,
+                  "start": "2024-07-04T00:00:00Z",
+                  "end": "2024-07-12T23:00:00Z"
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "sort_order": 4,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "GridSight now natively renders an entity dropdown whenever an extension chart declares chart_options.entity_selector\u2014no custom frontend component required! Select any of the 21 MIQP-assigned EPUD feeders (including all 81 >=40 kW industrial singletons) to compare bandaged feeder SCADA, assigned 12-month AMI sums, and zero-SCADA rc_envelope end-use projections.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Compare Residential vs Commercial/Industrial feeder WAPE in ext_nlr_flf.per_feeder_disagg_hourly.",
+        "Which feeder has the tightest Assigned AMI vs SCADA fit?"
+      ],
+      "perspective": {
+        "name": "EPUD Board \u2014 4. Per-Feeder Explorer (Native Dropdown)",
+        "description": "",
+        "config": {
+          "version": 1,
+          "mapView": {
+            "latitude": 44.08,
+            "longitude": -123.15,
+            "zoom": 9.8,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "chartFrames": [],
+          "chartBoard": {
+            "enabled": true,
+            "layout": "stack",
+            "title": "EPUD Per-Feeder Bottom-Up Explorer \u2014 Native Feeder Dropdown",
+            "widgets": [
+              {
+                "id": "epud-feeder-explorer",
+                "title": "Per-Feeder 20-Month Bottom-Up Disaggregation (12-Mo MIQP + rc_envelope)",
+                "subtitle": "Switch feeders via the native dropdown above; drag the magnifying glass to zoom into any week",
+                "colSpan": 2,
+                "height": 560,
+                "extName": "nlr-flf",
+                "chartName": "epud_per_feeder_enduse_disagg",
+                "entityId": "Dexter Fdr BKR-414",
+                "entityName": "Dexter Fdr BKR-414 \u2014 Residential (6.1% WAPE)",
+                "chartSpec": {
+                  "name": "epud_per_feeder_enduse_disagg",
+                  "display_name": "EPUD Per-Feeder Bottom-Up End-Use Disaggregation (21 Feeders)",
+                  "chart_type": "line",
+                  "chart_options": {
+                    "time_axis": "timestamp",
+                    "value_label": "Feeder Load",
+                    "value_unit": "MW",
+                    "selectors": [
+                      {
+                        "param": "feeder_type",
+                        "label": "Feeder Type",
+                        "default": "All"
+                      },
+                      {
+                        "param": "entity_id",
+                        "label": "Feeder"
+                      },
+                      {
+                        "param": "horizon",
+                        "label": "Horizon",
+                        "default": "all"
+                      }
+                    ],
+                    "stacked_series": [
+                      "Commercial Baseload (MW)",
+                      "Residential Baseload (MW)",
+                      "Commercial Heating (MW)",
+                      "Electric Baseboard (MW)",
+                      "Heat Pump Compressor (MW)",
+                      "Heat Pump Aux Strip <=35F (MW)",
+                      "Commercial Cooling (MW)",
+                      "Central AC Gas+AC Cooling (MW)",
+                      "Heat Pump Cooling (MW)"
+                    ]
+                  },
+                  "datasets": [],
+                  "format": "plotly",
+                  "scope": "entity",
+                  "width": 900,
+                  "height": 460
+                },
+                "lens": {
+                  "enabled": true,
+                  "start": "2025-07-10T00:00:00Z",
+                  "end": "2025-07-20T00:00:00Z"
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "sort_order": 5,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Compare residential weather-driven feeders (left: Marcola BKR-404, 3.0% Winter Peak WAPE, R\u00b2 = 0.946) against commercial/industrial feeders (right: Van Duyn REC-969, 61% C&I, 7.8% WAPE). Both panels have independent native Feeder dropdowns\u2014try switching the right panel to WeyCo REC-954 (100% sawmill, 2.55% AMI-vs-SCADA balance) to see non-weather industrial shift schedules in action!",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Compare peak winter load composition on Marcola Fdr BKR-404 vs Van Duyn Fdr REC-969."
+      ],
+      "perspective": {
+        "name": "EPUD Board \u2014 5. Residential vs. Commercial/Industrial Feeders",
+        "description": "",
+        "config": {
+          "version": 1,
+          "mapView": {
+            "latitude": 44.08,
+            "longitude": -123.15,
+            "zoom": 9.8,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "chartFrames": [],
+          "chartBoard": {
+            "enabled": true,
+            "layout": "grid-2",
+            "title": "Residential vs. Commercial/Industrial Feeder Comparison",
+            "controls": [
+              {
+                "param": "horizon",
+                "label": "Shared Horizon (Both Feeders)",
+                "default": "all",
+                "options": [
+                  {
+                    "value": "all",
+                    "label": "All 20 Months (2024\u20132025)"
+                  },
+                  {
+                    "value": "2025",
+                    "label": "2025 (Measured AMI)"
+                  },
+                  {
+                    "value": "2024",
+                    "label": "2024 (Strictly Out-of-Sample)"
+                  }
+                ]
+              }
+            ],
+            "controlValues": {
+              "horizon": "all"
+            },
+            "widgets": [
+              {
+                "id": "epud-feeder-res-cmp",
+                "title": "Residential Feeder \u2014 Marcola Fdr BKR-404 (6.3% WAPE)",
+                "subtitle": "94% Residential \u2014 responds to Shared Horizon + local Feeder dropdowns",
+                "colSpan": 1,
+                "height": 470,
+                "extName": "nlr-flf",
+                "chartName": "epud_per_feeder_enduse_disagg",
+                "entityId": "Marcola Fdr BKR-404",
+                "entityName": "Marcola Fdr BKR-404 \u2014 Residential (6.3% WAPE)",
+                "params": {
+                  "feeder_type": "Residential"
+                },
+                "subscribeParams": [
+                  "horizon"
+                ],
+                "chartSpec": {
+                  "name": "epud_per_feeder_enduse_disagg",
+                  "display_name": "EPUD Per-Feeder Bottom-Up End-Use Disaggregation (21 Feeders)",
+                  "chart_type": "line",
+                  "chart_options": {
+                    "time_axis": "timestamp",
+                    "value_label": "Feeder Load",
+                    "value_unit": "MW",
+                    "selectors": [
+                      {
+                        "param": "feeder_type",
+                        "label": "Feeder Type",
+                        "default": "All"
+                      },
+                      {
+                        "param": "entity_id",
+                        "label": "Feeder"
+                      },
+                      {
+                        "param": "horizon",
+                        "label": "Horizon",
+                        "default": "all"
+                      }
+                    ],
+                    "stacked_series": [
+                      "Commercial Baseload (MW)",
+                      "Residential Baseload (MW)",
+                      "Commercial Heating (MW)",
+                      "Electric Baseboard (MW)",
+                      "Heat Pump Compressor (MW)",
+                      "Heat Pump Aux Strip <=35F (MW)",
+                      "Commercial Cooling (MW)",
+                      "Central AC Gas+AC Cooling (MW)",
+                      "Heat Pump Cooling (MW)"
+                    ]
+                  },
+                  "datasets": [],
+                  "format": "plotly",
+                  "scope": "entity",
+                  "width": 900,
+                  "height": 460
+                },
+                "lens": {
+                  "enabled": true,
+                  "start": "2025-01-17T00:00:00Z",
+                  "end": "2025-01-27T00:00:00Z"
+                }
+              },
+              {
+                "id": "epud-feeder-ci-cmp",
+                "title": "Commercial / Industrial Feeder \u2014 Van Duyn Fdr REC-969 (7.8% WAPE)",
+                "subtitle": "61% C&I \u2014 switch to WeyCo REC-954 or Noti REC-944 via dropdown",
+                "colSpan": 1,
+                "height": 470,
+                "extName": "nlr-flf",
+                "chartName": "epud_per_feeder_enduse_disagg",
+                "entityId": "Van Duyn Fdr REC-969",
+                "entityName": "Van Duyn Fdr REC-969 \u2014 Commercial/Ind (7.8% WAPE)",
+                "params": {
+                  "feeder_type": "Commercial/Ind"
+                },
+                "subscribeParams": [
+                  "horizon"
+                ],
+                "chartSpec": {
+                  "name": "epud_per_feeder_enduse_disagg",
+                  "display_name": "EPUD Per-Feeder Bottom-Up End-Use Disaggregation (21 Feeders)",
+                  "chart_type": "line",
+                  "chart_options": {
+                    "time_axis": "timestamp",
+                    "value_label": "Feeder Load",
+                    "value_unit": "MW",
+                    "selectors": [
+                      {
+                        "param": "feeder_type",
+                        "label": "Feeder Type",
+                        "default": "All"
+                      },
+                      {
+                        "param": "entity_id",
+                        "label": "Feeder"
+                      },
+                      {
+                        "param": "horizon",
+                        "label": "Horizon",
+                        "default": "all"
+                      }
+                    ],
+                    "stacked_series": [
+                      "Commercial Baseload (MW)",
+                      "Residential Baseload (MW)",
+                      "Commercial Heating (MW)",
+                      "Electric Baseboard (MW)",
+                      "Heat Pump Compressor (MW)",
+                      "Heat Pump Aux Strip <=35F (MW)",
+                      "Commercial Cooling (MW)",
+                      "Central AC Gas+AC Cooling (MW)",
+                      "Heat Pump Cooling (MW)"
+                    ]
+                  },
+                  "datasets": [],
+                  "format": "plotly",
+                  "scope": "entity",
+                  "width": 900,
+                  "height": 460
+                },
+                "lens": {
+                  "enabled": true,
+                  "start": "2025-01-17T00:00:00Z",
+                  "end": "2025-01-27T00:00:00Z"
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "sort_order": 6,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Stepping into a map-based chapter automatically transitions out of the Chart-Only Workspace back to the geographic view. Mapping 20,886 classified meters across 20 EPUD feeders flags Cheshire REC-933 (+29%) and Prairie Rd REC-932 (+20%) for 2035 N-1 reinforcement.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "List all feeders in ext_nlr_flf.feeder_hvac_saturation_2035 sorted by win_2035_mw descending."
+      ],
+      "perspective": {
+        "name": "EPUD Board \u2014 6. 2035 Feeder N-1 Planning",
+        "description": "",
+        "config": {
+          "version": 1,
+          "mapView": {
+            "latitude": 44.08,
+            "longitude": -123.15,
+            "zoom": 9.8,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "chartFrames": []
+        }
+      }
+    }
+  ],
+  "requirements": {
+    "extensions": [],
+    "scenarios": [],
+    "layers": []
+  }
+}

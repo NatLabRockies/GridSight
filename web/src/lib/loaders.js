@@ -647,18 +647,59 @@ export async function fetchExtensionCharts(extName) {
   ));
 }
 
-export async function fetchChartData(extName, chartName, { entityId, project, scenario }) {
+function _serializeChartParams(params) {
+  if (!params || typeof params !== 'object') return '';
+  return Object.keys(params)
+    .sort()
+    .filter((k) => params[k] !== undefined && params[k] !== null)
+    .map((k) => `${k}=${String(params[k])}`)
+    .join('&');
+}
+
+export async function fetchChartData(extName, chartName, { entityId, project, scenario, params } = {}) {
+  const extraKey = _serializeChartParams(params);
   return cachedRequest(
-    `chart-data:${extName}::${chartName}::${project || ''}::${scenario || ''}::${entityId || ''}`,
+    `chart-data:${extName}::${chartName}::${project || ''}::${scenario || ''}::${entityId || ''}::${extraKey}`,
     () => {
-      const params = new URLSearchParams({
+      const qs = new URLSearchParams({
         entity_id: entityId || '',
         project: project || '',
         scenario: scenario || '',
       });
+      if (params && typeof params === 'object') {
+        for (const [k, v] of Object.entries(params)) {
+          if (v !== undefined && v !== null && k !== 'entity_id' && k !== 'project' && k !== 'scenario') {
+            qs.set(k, String(v));
+          }
+        }
+      }
       return apiFetch(
-        `/api/extensions/${encodeURIComponent(extName)}/charts/${encodeURIComponent(chartName)}/data?${params}`,
+        `/api/extensions/${encodeURIComponent(extName)}/charts/${encodeURIComponent(chartName)}/data?${qs}`,
         { name: 'fetchChartData' },
+      );
+    },
+  );
+}
+
+export async function fetchChartOptions(extName, chartName, { project, scenario, params } = {}) {
+  const extraKey = _serializeChartParams(params);
+  return cachedRequest(
+    `chart-options:${extName}::${chartName}::${project || ''}::${scenario || ''}::${extraKey}`,
+    () => {
+      const qs = new URLSearchParams({
+        project: project || '',
+        scenario: scenario || '',
+      });
+      if (params && typeof params === 'object') {
+        for (const [k, v] of Object.entries(params)) {
+          if (v !== undefined && v !== null && k !== 'project' && k !== 'scenario') {
+            qs.set(k, String(v));
+          }
+        }
+      }
+      return apiFetch(
+        `/api/extensions/${encodeURIComponent(extName)}/charts/${encodeURIComponent(chartName)}/options?${qs}`,
+        { name: 'fetchChartOptions' },
       );
     },
   );

@@ -44,6 +44,90 @@ export function withoutTransientStyle(localStyle) {
   return out;
 }
 
+export const DEFAULT_CHART_BOARD = {
+  enabled: false,
+  layout: 'stack', // 'stack' | 'grid-2'
+  title: '',
+  widgets: [],
+};
+
+/**
+ * Normalize a Chart Board (chart-only, non-GIS workspace) configuration.
+ * Each widget may optionally carry a `lens` ({ enabled, start, end }) for
+ * dual-chart magnifying-glass zoom over long time series.
+ */
+export function normalizeChartBoardConfig(raw) {
+  if (!raw || typeof raw !== 'object') {
+    return { ...DEFAULT_CHART_BOARD, controls: [], controlValues: {}, widgets: [] };
+  }
+  const layout = raw.layout === 'grid-2' ? 'grid-2' : 'stack';
+  const controls = Array.isArray(raw.controls)
+    ? raw.controls
+      .filter((c) => c && typeof c === 'object' && c.param)
+      .map((c) => ({
+        param: String(c.param),
+        label: String(c.label || c.param),
+        ...(c.extName ? { extName: String(c.extName) } : {}),
+        ...(c.chartName ? { chartName: String(c.chartName) } : {}),
+        ...(c.default !== undefined ? { default: String(c.default) } : {}),
+        ...(Array.isArray(c.options) ? { options: JSON.parse(JSON.stringify(c.options)) } : {}),
+      }))
+    : [];
+  const controlValues = {};
+  if (raw.controlValues && typeof raw.controlValues === 'object') {
+    for (const [k, v] of Object.entries(raw.controlValues)) {
+      if (v !== undefined && v !== null) controlValues[String(k)] = String(v);
+    }
+  }
+  const widgets = Array.isArray(raw.widgets)
+    ? raw.widgets
+      .filter((w) => w && typeof w === 'object' && w.extName && (w.chartName || w.chartSpec?.name))
+      .map((w, idx) => {
+        const wParams = {};
+        if (w.params && typeof w.params === 'object') {
+          for (const [k, v] of Object.entries(w.params)) {
+            if (v !== undefined && v !== null) wParams[String(k)] = String(v);
+          }
+        }
+        return {
+          id: String(w.id || `widget-${idx + 1}`),
+          title: w.title || w.entityName || w.chartSpec?.display_name || w.chartName || 'Chart',
+          subtitle: w.subtitle || '',
+          colSpan: w.colSpan === 2 ? 2 : 1,
+          height: Number.isFinite(Number(w.height)) ? Number(w.height) : 420,
+          extName: String(w.extName),
+          chartName: String(w.chartName || w.chartSpec?.name || ''),
+          entityId: w.entityId ? String(w.entityId) : '',
+          entityName: w.entityName ? String(w.entityName) : '',
+          params: wParams,
+          ...(Array.isArray(w.subscribeParams) ? { subscribeParams: w.subscribeParams.map(String) } : {}),
+          chartSpec: w.chartSpec ? JSON.parse(JSON.stringify(w.chartSpec)) : null,
+          lens: w.lens && typeof w.lens === 'object'
+            ? {
+              enabled: !!w.lens.enabled,
+              start: w.lens.start || null,
+              end: w.lens.end || null,
+            }
+            : { enabled: false, start: null, end: null },
+        };
+      })
+    : [];
+  return {
+    enabled: !!raw.enabled,
+    layout,
+    title: typeof raw.title === 'string' ? raw.title : '',
+    controls,
+    controlValues,
+    widgets,
+  };
+}
+
+export function serializeChartBoardConfig(raw) {
+  const norm = normalizeChartBoardConfig(raw);
+  if (!norm.enabled && norm.widgets.length === 0) return null;
+  return norm;
+}
+
 /**
  * Capture the live UI state into a plain JSON-serializable object.
  * Caller passes the current values; this function does not touch React.
@@ -65,6 +149,7 @@ export function captureViewState({
   controls,
   compare,
   weather,
+  chartBoard,
 } = {}) {
   // Deep clone object-shaped state so later mutations don't reach back
   // into the captured snapshot.
@@ -151,6 +236,8 @@ export function captureViewState({
       : null,
     // Weather & Extreme-Event Storm overlay snapshot (null when all layers are off).
     weather: serializeWeatherConfig(weather),
+    // Chart-Only (no-GIS) Dashboard / Widget Board workspace snapshot (null when inactive).
+    chartBoard: serializeChartBoardConfig(chartBoard),
   };
 }
 
@@ -174,7 +261,7 @@ export function applyViewState(blob, dispatchers = {}) {
     updateClockState, setOpenScenarioCharts, setAiAnchorModes,
     setSidebarMode, setExpandedExt, setLegendOpen, mapRef,
     applyExtensionStates, applyInputControls, applyCompareState,
-    applyWeatherState,
+    applyWeatherState, applyChartBoardState,
     flyDurationMs = 1000,
   } = dispatchers;
 
@@ -274,6 +361,10 @@ export function applyViewState(blob, dispatchers = {}) {
     applyWeatherState(normalizeWeatherConfig(blob.weather));
   }
 
+  if (applyChartBoardState) {
+    applyChartBoardState(normalizeChartBoardConfig(blob.chartBoard));
+  }
+
   // Map viewport last — animated `flyTo` if the map is mounted and the
   // duration is positive, else instant via setViewState. Do this AFTER
   // state mutations so the new layers are already requesting render
@@ -340,6 +431,9 @@ export function viewStateMatches(blobA, blobB) {
     return false;
   }
   if (JSON.stringify(blobA.weather || null) !== JSON.stringify(blobB.weather || null)) {
+    return false;
+  }
+  if (JSON.stringify(blobA.chartBoard || null) !== JSON.stringify(blobB.chartBoard || null)) {
     return false;
   }
   return true;

@@ -74,7 +74,12 @@ import {
   invalidateCachePrefix,
   queryExtension,
 } from "../lib/loaders.js";
-import { captureViewState, applyViewState } from "../lib/viewState.js";
+import {
+  captureViewState,
+  applyViewState,
+  DEFAULT_CHART_BOARD,
+  normalizeChartBoardConfig,
+} from "../lib/viewState.js";
 import {
   DEFAULT_WEATHER_STATE,
   WEATHER_PRESETS,
@@ -130,6 +135,7 @@ const AiChartPanel = lazy(() => import("./charts/AiChartPanel.jsx"));
 const BuiltinTimeseriesPanel = lazy(() => import("./charts/BuiltinTimeseriesPanel.jsx"));
 const ExtensionPanelHost = lazy(() => import("./controllers/ExtensionPanelHost.jsx"));
 const CompareWorkspace = lazy(() => import("./compare/CompareWorkspace.jsx"));
+const ChartBoardWorkspace = lazy(() => import("./charts/ChartBoardWorkspace.jsx"));
 import ChartTrayContainer from './shell/ChartTrayContainer.jsx';
 import ChartsMenu from './shell/ChartsMenu.jsx';
 import ChartDocks from './shell/ChartDocks.jsx';
@@ -219,6 +225,9 @@ export function App() {
   const [weatherState, setWeatherState] = useState(() => ({ ...DEFAULT_WEATHER_STATE }));
   const weatherStateRef = useRef(weatherState);
   weatherStateRef.current = weatherState;
+  const [chartBoardState, setChartBoardState] = useState(() => ({ ...DEFAULT_CHART_BOARD, widgets: [] }));
+  const chartBoardStateRef = useRef(chartBoardState);
+  chartBoardStateRef.current = chartBoardState;
   const [weatherFrame, setWeatherFrame] = useState({ features: [], wind_vectors: [], timestamps: [], timestamp_utc: '' });
   const [nexradFrame, setNexradFrame] = useState({ image: null, bounds: null, ts: '' });
   const [weatherCaches, setWeatherCaches] = useState([]);
@@ -1848,6 +1857,7 @@ export function App() {
         config: compareConfigRef.current,
       },
       weather: weatherStateRef.current,
+      chartBoard: chartBoardStateRef.current,
     });
   };
   // ── MCP control channel ───────────────────────────────────────────────────
@@ -2023,6 +2033,9 @@ export function App() {
     },
     applyWeatherState: (nextWeather) => {
       setWeatherState(normalizeWeatherConfig(nextWeather));
+    },
+    applyChartBoardState: (nextBoard) => {
+      setChartBoardState(normalizeChartBoardConfig(nextBoard));
     },
   };
 
@@ -2593,6 +2606,17 @@ export function App() {
             Cancel
           </Button>
         </Paper>
+      )}
+      {chartBoardState?.enabled && (
+        <Suspense fallback={null}>
+          <ChartBoardWorkspace
+            chartBoard={chartBoardState}
+            onChangeChartBoard={setChartBoardState}
+            project={scenarioState?.project || ''}
+            scenario={scenarioState?.scenario || ''}
+            sidebarOffsetPx={currentDrawerWidth}
+          />
+        </Suspense>
       )}
       {compareOpen && (
         <Suspense fallback={null}>

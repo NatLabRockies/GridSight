@@ -14,12 +14,16 @@ import { useEffect, useMemo, useState, Suspense } from 'react';
 import Box from '@mui/material/Box';
 import Typography from '@mui/material/Typography';
 import CircularProgress from '@mui/material/CircularProgress';
+import FormControl from '@mui/material/FormControl';
+import MenuItem from '@mui/material/MenuItem';
+import Select from '@mui/material/Select';
 import Tooltip from '@mui/material/Tooltip';
 import IconButton from '@mui/material/IconButton';
 import CallSplitIcon from '@mui/icons-material/CallSplit';
 import { useTheme } from '@mui/material/styles';
 
-import { fetchChartData, fetchExtensionCharts, setInputControl } from '../../lib/loaders.js';
+import { fetchChartData, fetchChartOptions, fetchExtensionCharts, setInputControl } from '../../lib/loaders.js';
+import { mergeChartOptions } from '../../lib/chartTheme.js';
 import { reportError } from '../../lib/errorReporter.js';
 import { getChartComponent } from '../../lib/chartRegistry.js';
 import {
@@ -82,26 +86,85 @@ export default function ScenarioChartBody({
         if (cancelled) return;
         // Match on the (stable) prop name — `spec` isn't declared yet here.
         const found = (specs || []).find((s) => s.name === chartSpec.name);
-        if (found) setEffectiveSpec(found);
+        if (found) {
+          setEffectiveSpec({
+            ...found,
+            chart_options: mergeChartOptions(chartSpec?.chart_options, found.chart_options),
+          });
+        }
       })
       .catch(() => { /* keep last good spec */ });
     return () => { cancelled = true; };
   }, [extensionName, chartSpec.name, refreshKey]);
   const spec = effectiveSpec || chartSpec;
 
+  // Native declarative multi-dropdown selectors (no extension UI required)
+  const hasSelectors = (Array.isArray(spec?.chart_options?.selectors) && spec.chart_options.selectors.length > 0)
+    || !!spec?.chart_options?.entity_selector;
+  const [selectors, setSelectors] = useState([]);
+  const [selectorParams, setSelectorParams] = useState(() => (entityId ? { entity_id: entityId } : {}));
+
+  useEffect(() => {
+    if (entityId) {
+      setSelectorParams((prev) => ({ ...prev, entity_id: entityId }));
+    }
+  }, [entityId]);
+
+  const selectorParamsSig = useMemo(
+    () => Object.keys(selectorParams).sort().map((k) => `${k}=${selectorParams[k]}`).join('&'),
+    [selectorParams],
+  );
+
+  useEffect(() => {
+    if (!hasSelectors) {
+      setSelectors([]);
+      return;
+    }
+    let cancelled = false;
+    fetchChartOptions(extensionName, spec.name, { project, scenario, params: selectorParams })
+      .then((res) => {
+        if (cancelled || !res || res.error) return;
+        const list = Array.isArray(res.selectors) && res.selectors.length > 0
+          ? res.selectors
+          : (Array.isArray(res.options) && res.options.length > 0
+            ? [{ param: 'entity_id', label: res.label || 'Selection', options: res.options }]
+            : []);
+        setSelectors(list);
+        setSelectorParams((prev) => {
+          let changed = false;
+          const next = { ...prev };
+          for (const s of list) {
+            if (!Array.isArray(s.options) || s.options.length === 0) continue;
+            const cur = next[s.param];
+            if (!cur || !s.options.some((o) => o.value === cur)) {
+              next[s.param] = s.default && s.options.some((o) => o.value === s.default)
+                ? s.default
+                : s.options[0].value;
+              changed = true;
+            }
+          }
+          return changed ? next : prev;
+        });
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [hasSelectors, extensionName, spec.name, project, scenario, selectorParamsSig, refreshKey]);
+
+  const activeEntityId = hasSelectors ? (selectorParams.entity_id || entityId || '') : entityId;
+
   // Seed from the process-level cache so remounts (e.g. anchor-mode change
   // re-parents the frame into a ChartDock) don't flash "no data" while a
   // fresh fetch is in flight. When the fetch resolves we update both state
   // and the cache.
-  const initialKey = cacheKey(extensionName, spec.name, project, scenario, entityId);
+  const initialKey = `${cacheKey(extensionName, spec.name, project, scenario, activeEntityId)}::${selectorParamsSig}`;
   const [data, setData] = useState(() => _chartDataCache.get(initialKey) ?? null);
   const [error, setError] = useState(null);
   const [hiddenCategories, setHiddenCategories] = useState(() => new Set());
 
-  // Fetch data for this (extName, chartName, project, scenario, entityId).
+  // Fetch data for this (extName, chartName, project, scenario, activeEntityId, selectorParams).
   useEffect(() => {
     let cancelled = false;
-    const key = cacheKey(extensionName, spec.name, project, scenario, entityId);
+    const key = `${cacheKey(extensionName, spec.name, project, scenario, activeEntityId)}::${selectorParamsSig}`;
     // If the cache has it, use immediately — no flash. Still fire the
     // fetch so the cache refreshes in case data changed server-side.
     const cached = _chartDataCache.get(key);
@@ -110,7 +173,7 @@ export default function ScenarioChartBody({
       setError(null);
     }
     fetchChartData(extensionName, spec.name, {
-      entityId, project, scenario,
+      entityId: activeEntityId, project, scenario, params: selectorParams,
     })
       .then((rows) => {
         if (cancelled) return;
@@ -151,7 +214,7 @@ export default function ScenarioChartBody({
     return () => {
       cancelled = true;
     };
-  }, [extensionName, spec.name, project, scenario, entityId, refreshKey]);
+  }, [extensionName, spec.name, project, scenario, activeEntityId, selectorParamsSig, refreshKey]);
 
   const ChartComponent = getChartComponent(spec.chart_type);
   const isScrubber = String(spec.chart_type || '').startsWith('scrubber-');
@@ -341,6 +404,38 @@ export default function ScenarioChartBody({
               </IconButton>
             </Tooltip>
           )}
+        </Box>
+      )}
+
+      {hasSelectors && selectors.length > 0 && (
+        <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1, mb: 0.75, flexShrink: 0 }}>
+          {selectors.map((sel) => {
+            const sOpts = Array.isArray(sel.options) ? sel.options : [];
+            if (sOpts.length === 0) return null;
+            const cur = selectorParams[sel.param] || sel.default || sOpts[0].value;
+            const safeVal = sOpts.some((o) => o.value === cur) ? cur : sOpts[0].value;
+            return (
+              <Box key={sel.param} sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                <Typography variant="caption" sx={{ fontWeight: 600, opacity: 0.75 }}>
+                  {sel.label}:
+                </Typography>
+                <FormControl size="small" sx={{ minWidth: 130, maxWidth: 300 }}>
+                  <Select
+                    value={safeVal}
+                    aria-label={sel.label}
+                    onChange={(e) => setSelectorParams((prev) => ({ ...prev, [sel.param]: e.target.value }))}
+                    sx={{ height: 26, fontSize: '0.75rem', '& .MuiSelect-select': { py: 0.25, px: 1 } }}
+                  >
+                    {sOpts.map((opt) => (
+                      <MenuItem key={opt.value} value={opt.value} sx={{ fontSize: '0.78rem' }}>
+                        {opt.label}
+                      </MenuItem>
+                    ))}
+                  </Select>
+                </FormControl>
+              </Box>
+            );
+          })}
         </Box>
       )}
 

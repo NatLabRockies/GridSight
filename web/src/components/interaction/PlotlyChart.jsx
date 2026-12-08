@@ -308,8 +308,18 @@ function buildTraces(data, chartType, chartOptions, isDark = false) {
   const columns = Object.keys(data[0]);
   const xCol = columns.find((c) => c === 'label' || c === 'x' || c === 'name') || columns[0];
   const valueCols = columns.filter((c) => c !== xCol && c !== 'color');
+  const seriesColors = chartOptions?.series_colors || {};
+  const seriesStyles = chartOptions?.series_styles || {};
+  const stackedSet = new Set(Array.isArray(chartOptions?.stacked_series) ? chartOptions.stacked_series : []);
+  // Draw stacked area traces first so unstacked overlay lines (e.g. totals) render cleanly on top.
+  const orderedCols = stackedSet.size > 0
+    ? [
+      ...valueCols.filter((c) => stackedSet.has(c)),
+      ...valueCols.filter((c) => !stackedSet.has(c)),
+    ]
+    : valueCols;
   const xValues = data.map((r) => r[xCol]);
-  const traces = valueCols.map((col) => {
+  const traces = orderedCols.map((col) => {
     const values = data.map((r) => {
       const v = Number(r[col]);
       return Number.isFinite(v) ? v / valueScale : r[col];
@@ -319,6 +329,22 @@ function buildTraces(data, chartType, chartOptions, isDark = false) {
       : { x: xValues, y: values, name: col };
     trace.type = plotlyType;
     if (plotlyMode) trace.mode = plotlyMode;
+    const colColor = seriesColors[col];
+    const colStyle = seriesStyles[col] || {};
+    if (stackedSet.has(col)) {
+      trace.stackgroup = 'one';
+      trace.mode = 'lines';
+      trace.line = {
+        width: colStyle.width ?? 0.5,
+        ...(colColor ? { color: colColor } : {}),
+      };
+    } else if (colColor || Object.keys(colStyle).length > 0) {
+      trace.line = {
+        ...(colColor ? { color: colColor } : {}),
+        ...(colStyle.width != null ? { width: colStyle.width } : {}),
+        ...(colStyle.dash ? { dash: colStyle.dash } : {}),
+      };
+    }
     if (barLine) trace.marker = { line: barLine };
     return trace;
   });

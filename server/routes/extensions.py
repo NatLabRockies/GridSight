@@ -128,6 +128,7 @@ async def listExtensions(request: Request, session: Session = Depends(db.get_db_
             "contributes_to_domain": getattr(m, "contributes_to_domain", None),
             "scope": getattr(m, "scope", "project") or "project",
             "ui_panels": ui_panels,
+            "chart_theme": _resolve_chart_theme(ext, m),
         })
     return make_response(result)
 
@@ -924,14 +925,88 @@ async def setExtensionControl(ext_name: str, project: str, scenario: str, entity
     return make_response(asdict(result))
 
 
+def _resolve_chart_theme(ext, manifest=None) -> dict:
+    """Resolve an extension's declared default chart theme (domain-agnostic)."""
+    if ext is not None and hasattr(ext, "get_chart_theme"):
+        try:
+            theme = ext.get_chart_theme()
+            if isinstance(theme, dict):
+                return dict(theme)
+        except Exception:
+            logger.warning("get_chart_theme failed for %s", getattr(manifest, "name", ext), exc_info=True)
+    m = manifest
+    if m is None and ext is not None and hasattr(ext, "get_manifest"):
+        try:
+            m = ext.get_manifest()
+        except Exception:
+            m = None
+    raw = getattr(m, "chart_theme", None) if m is not None else None
+    return dict(raw) if isinstance(raw, dict) else {}
+
+
+def _merge_chart_options(theme_defaults: dict | None, chart_options: dict | None) -> dict:
+    """Merge extension-level default chart theme beneath per-chart options.
+
+    Nested dicts (such as ``series_colors`` and ``series_styles``) are merged
+    key-by-key so a chart can override individual series without losing the
+    rest of the extension's palette.
+    """
+    base = theme_defaults if isinstance(theme_defaults, dict) else {}
+    over = chart_options if isinstance(chart_options, dict) else {}
+    if not base:
+        return dict(over)
+    merged = {**base, **over}
+    for nested_key in ("series_colors", "series_styles"):
+        b_map = base.get(nested_key)
+        o_map = over.get(nested_key)
+        if isinstance(b_map, dict) or isinstance(o_map, dict):
+            merged[nested_key] = {
+                **(b_map if isinstance(b_map, dict) else {}),
+                **(o_map if isinstance(o_map, dict) else {}),
+            }
+    return merged
+
+
 @router.get("/api/extensions/{ext_name}/charts")
 async def getExtensionCharts(ext_name: str, request: Request, _=Depends(require_api_key)):
     registry: ExtensionRegistry = request.app.state.extension_registry
     ext = registry.get(ext_name)
     if not ext:
         raise HTTPException(404, f"Extension {ext_name} not found")
+    theme = _resolve_chart_theme(ext)
     specs = ext.list_chart_specs()
-    return make_response([asdict(s) for s in specs])
+    serialized = []
+    for s in specs:
+        d = asdict(s)
+        d["chart_options"] = _merge_chart_options(theme, d.get("chart_options"))
+        serialized.append(d)
+    return make_response(serialized)
+
+
+def _normalize_chart_selectors(chart_options: dict | None) -> list[dict]:
+    """Return normalized list of declarative selector specs from chart_options.
+
+    Supports both the multi-dropdown ``selectors: [...]`` list and the legacy
+    single ``entity_selector: {...}`` dict (mapped to ``param='entity_id'``).
+    """
+    opts = chart_options if isinstance(chart_options, dict) else {}
+    raw_list = opts.get("selectors")
+    if isinstance(raw_list, list) and len(raw_list) > 0:
+        out = []
+        for idx, item in enumerate(raw_list):
+            if not isinstance(item, dict):
+                continue
+            param = str(item.get("param") or (f"param_{idx}" if idx > 0 else "entity_id")).strip()
+            out.append({**item, "param": param, "label": item.get("label") or param})
+        return out
+    legacy = opts.get("entity_selector")
+    if isinstance(legacy, dict):
+        return [{**legacy, "param": str(legacy.get("param") or "entity_id"), "label": legacy.get("label") or "Selection"}]
+    return []
+
+
+def _sanitize_sql_param(value: object) -> str:
+    return str(value if value is not None else "").replace("'", "").replace('"', "").replace(";", "")
 
 
 @router.get("/api/extensions/{ext_name}/charts/{chart_name}/data")
@@ -961,14 +1036,21 @@ async def getExtensionChartData(
         raise HTTPException(404, f"Chart {chart_name} not found in extension {ext_name}")
 
     sql = spec.sql_template
-    replacements = {
-        "{entity_id}": entity_id,
-        "{project}": project,
-        "{scenario}": scenario,
-    }
+    # Collect selector defaults first, then override with explicit query params
+    replacements: dict[str, str] = {}
+    for sel in _normalize_chart_selectors(spec.chart_options):
+        if "default" in sel and sel["default"] is not None:
+            replacements[f"{{{sel['param']}}}"] = str(sel["default"])
+    for k, v in request.query_params.items():
+        if k in ("api_key",):
+            continue
+        replacements[f"{{{k}}}"] = str(v)
+    replacements["{entity_id}"] = entity_id
+    replacements["{project}"] = project
+    replacements["{scenario}"] = scenario
+
     for placeholder, value in replacements.items():
-        safe_value = value.replace("'", "").replace('"', "").replace(";", "")
-        sql = sql.replace(placeholder, safe_value)
+        sql = sql.replace(placeholder, _sanitize_sql_param(value))
 
     engine: DuckDBEngine = request.app.state.duckdb_engine
     try:
@@ -976,6 +1058,101 @@ async def getExtensionChartData(
         return make_response(rows, cache_seconds=300)
     except Exception as e:
         return make_response({"error": str(e)}, status=400)
+
+
+@router.get("/api/extensions/{ext_name}/charts/{chart_name}/options")
+async def getExtensionChartOptions(
+    ext_name: str, chart_name: str,
+    request: Request,
+    project: str = "", scenario: str = "",
+    _=Depends(require_api_key),
+):
+    """Resolve declarative multi-dropdown ``selectors`` (or single ``entity_selector``) for any chart.
+
+    Domain-agnostic: extensions declare ``chart_options["selectors"]`` (a list of
+    ``{param, label, default?, options? | options_sql?}`` dicts) or the legacy
+    single ``chart_options["entity_selector"]``. Cascading selectors are supported
+    automatically because ``options_sql`` receives all current query parameters
+    (e.g. ``{feeder_type}``) plus earlier selectors' resolved defaults.
+    """
+    registry: ExtensionRegistry = request.app.state.extension_registry
+    ext = registry.get(ext_name)
+    if not ext:
+        raise HTTPException(404, f"Extension {ext_name} not found")
+    specs = ext.list_chart_specs()
+    spec = next((s for s in specs if s.name == chart_name), None)
+    if not spec:
+        try:
+            spec = ext.resolve_chart_spec(chart_name)
+        except Exception:
+            spec = None
+    if not spec:
+        raise HTTPException(404, f"Chart {chart_name} not found in extension {ext_name}")
+
+    selectors_cfg = _normalize_chart_selectors(spec.chart_options)
+    if not selectors_cfg:
+        return make_response({"label": None, "options": [], "selectors": []}, cache_seconds=300)
+
+    engine: DuckDBEngine = request.app.state.duckdb_engine
+    active_params: dict[str, str] = {"project": project, "scenario": scenario}
+    for k, v in request.query_params.items():
+        if k not in ("api_key",):
+            active_params[k] = str(v)
+
+    resolved_selectors = []
+    for sel in selectors_cfg:
+        param = sel["param"]
+        label = sel["label"]
+        default_val = str(sel["default"]) if sel.get("default") is not None else None
+        norm: list[dict[str, str]] = []
+
+        static_opts = sel.get("options")
+        options_sql = sel.get("options_sql")
+        if isinstance(static_opts, list):
+            for item in static_opts:
+                if isinstance(item, dict) and "value" in item:
+                    norm.append({"value": str(item["value"]), "label": str(item.get("label", item["value"]))})
+                else:
+                    norm.append({"value": str(item), "label": str(item)})
+        elif isinstance(options_sql, str) and options_sql.strip():
+            sql = options_sql
+            for pk, pv in active_params.items():
+                sql = sql.replace(f"{{{pk}}}", _sanitize_sql_param(pv))
+            try:
+                rows = engine.query_json(sql)
+                for r in rows or []:
+                    if not isinstance(r, dict) or not r:
+                        continue
+                    keys = list(r.keys())
+                    val = r.get("value", r[keys[0]])
+                    lbl = r.get("label", r[keys[1]] if len(keys) > 1 else val)
+                    norm.append({"value": str(val), "label": str(lbl)})
+            except Exception as e:
+                return make_response({"error": str(e)}, status=400)
+
+        # Propagate resolved value for downstream cascading selectors
+        if param not in active_params or not active_params[param]:
+            if default_val is not None:
+                active_params[param] = default_val
+            elif norm:
+                active_params[param] = norm[0]["value"]
+
+        resolved_selectors.append({
+            "param": param,
+            "label": label,
+            "default": default_val if default_val is not None else (norm[0]["value"] if norm else ""),
+            "options": norm,
+        })
+
+    first = resolved_selectors[0]
+    return make_response(
+        {
+            "label": first["label"],
+            "options": first["options"],
+            "selectors": resolved_selectors,
+        },
+        cache_seconds=300,
+    )
 
 
 @router.get("/api/extensions/{ext_name}/shaders")
