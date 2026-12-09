@@ -63,6 +63,16 @@ class GridSightExtensionBase(ABC):
         """Return the extension's metadata manifest."""
         ...
 
+    def get_chart_theme(self) -> dict[str, Any]:
+        """Return default chart theme options applied to all charts from this extension.
+
+        Defaults to ``ExtensionManifest.chart_theme``. Override if the theme is
+        loaded dynamically (e.g. from a user config file).
+        """
+        manifest = self.get_manifest()
+        theme = getattr(manifest, "chart_theme", None)
+        return dict(theme) if isinstance(theme, dict) else {}
+
     # -- Discovery --
 
     def list_projects(self) -> list[ExtensionProject]:

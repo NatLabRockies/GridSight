@@ -64,6 +64,11 @@ class ExtensionManifest:
     contributes_to_domain: str | None = None
     scope: str = "project"
     credentials: list[ExtensionCredentialSpec] = field(default_factory=list)
+    # Default chart theme / styling applied to all ChartSpecs from this extension
+    # (e.g. {"series_colors": {...}, "series_styles": {...}}). Individual
+    # ChartSpecs or Story widgets can override specific keys without clobbering
+    # the rest of the palette.
+    chart_theme: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass

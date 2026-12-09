@@ -313,13 +313,18 @@
                 "entityName": "Dexter Fdr BKR-414 \u2014 Residential (6.1% WAPE)",
                 "chartSpec": {
                   "name": "epud_per_feeder_enduse_disagg",
-                  "display_name": "EPUD Per-Feeder Bottom-Up End-Use Disaggregation (21 Feeders)",
+                  "display_name": "EPUD Per-Feeder / Per-Substation Bottom-Up End-Use Disaggregation",
                   "chart_type": "line",
                   "chart_options": {
                     "time_axis": "timestamp",
-                    "value_label": "Feeder Load",
+                    "value_label": "Load",
                     "value_unit": "MW",
                     "selectors": [
+                      {
+                        "param": "group_by",
+                        "label": "Group By",
+                        "default": "feeder"
+                      },
                       {
                         "param": "feeder_type",
                         "label": "Feeder Type",
@@ -327,7 +332,7 @@
                       },
                       {
                         "param": "entity_id",
-                        "label": "Feeder"
+                        "label": "Feeder / Substation"
                       },
                       {
                         "param": "horizon",
@@ -433,13 +438,18 @@
                 ],
                 "chartSpec": {
                   "name": "epud_per_feeder_enduse_disagg",
-                  "display_name": "EPUD Per-Feeder Bottom-Up End-Use Disaggregation (21 Feeders)",
+                  "display_name": "EPUD Per-Feeder / Per-Substation Bottom-Up End-Use Disaggregation",
                   "chart_type": "line",
                   "chart_options": {
                     "time_axis": "timestamp",
-                    "value_label": "Feeder Load",
+                    "value_label": "Load",
                     "value_unit": "MW",
                     "selectors": [
+                      {
+                        "param": "group_by",
+                        "label": "Group By",
+                        "default": "feeder"
+                      },
                       {
                         "param": "feeder_type",
                         "label": "Feeder Type",
@@ -447,7 +457,7 @@
                       },
                       {
                         "param": "entity_id",
-                        "label": "Feeder"
+                        "label": "Feeder / Substation"
                       },
                       {
                         "param": "horizon",
@@ -497,13 +507,18 @@
                 ],
                 "chartSpec": {
                   "name": "epud_per_feeder_enduse_disagg",
-                  "display_name": "EPUD Per-Feeder Bottom-Up End-Use Disaggregation (21 Feeders)",
+                  "display_name": "EPUD Per-Feeder / Per-Substation Bottom-Up End-Use Disaggregation",
                   "chart_type": "line",
                   "chart_options": {
                     "time_axis": "timestamp",
-                    "value_label": "Feeder Load",
+                    "value_label": "Load",
                     "value_unit": "MW",
                     "selectors": [
+                      {
+                        "param": "group_by",
+                        "label": "Group By",
+                        "default": "feeder"
+                      },
                       {
                         "param": "feeder_type",
                         "label": "Feeder Type",
@@ -511,7 +526,7 @@
                       },
                       {
                         "param": "entity_id",
-                        "label": "Feeder"
+                        "label": "Feeder / Substation"
                       },
                       {
                         "param": "horizon",
@@ -552,13 +567,345 @@
       "sort_order": 6,
       "transition_type": "fade",
       "transition_duration_ms": 1000,
+      "narration": "Zooming one level below the feeder: every resolved switch zone (including transferable tie zones between neighboring feeders) gets its own 20-month 3-Node RC bottom-up thermal disaggregation reconciled against measured 12-month AMI. Use the Zone Type dropdown to filter to Tie Switch Zones and inspect the exact heating/cooling load that moves during an N-1 contingency transfer!",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "List all Tie Switch Zones in ext_nlr_flf.per_switch_zone_disagg_hourly sorted by mean_mw descending.",
+        "What is the peak winter heating load in the Vogt Rd -> Junction City tie switch zone?"
+      ],
+      "perspective": {
+        "name": "EPUD Board \u2014 6. Per-Switch-Zone Thermal Load Explorer",
+        "description": "",
+        "config": {
+          "version": 1,
+          "mapView": {
+            "latitude": 44.08,
+            "longitude": -123.15,
+            "zoom": 9.8,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "chartFrames": [],
+          "chartBoard": {
+            "enabled": true,
+            "layout": "stack",
+            "title": "EPUD Per-Switch-Zone Bottom-Up Thermal Load Disaggregation",
+            "widgets": [
+              {
+                "id": "epud-switch-zone-explorer",
+                "title": "Per-Switch-Zone 20-Month Thermal Disaggregation (3-Node RC + 12-Mo AMI)",
+                "subtitle": "Filter by Zone Type (Tie Switch Zone vs. Base Zone), pick any of 26 zones, and drag the Magnifying Glass",
+                "colSpan": 2,
+                "height": 560,
+                "extName": "nlr-flf",
+                "chartName": "epud_per_switch_zone_enduse_disagg",
+                "entityId": "Vogt Rd Fdr REC-935__TO__Junction City Fdr REC-934",
+                "entityName": "Vogt Rd -> Junction City (Tie Switch Zone)",
+                "params": {
+                  "zone_kind": "All",
+                  "horizon": "all"
+                },
+                "chartSpec": {
+                  "name": "epud_per_switch_zone_enduse_disagg",
+                  "display_name": "EPUD Per-Switch-Zone Bottom-Up Thermal Load Disaggregation (26 Zones)",
+                  "chart_type": "line",
+                  "chart_options": {
+                    "time_axis": "timestamp",
+                    "value_label": "Switch-Zone Load",
+                    "value_unit": "MW",
+                    "selectors": [
+                      {
+                        "param": "zone_kind",
+                        "label": "Zone Type",
+                        "default": "All"
+                      },
+                      {
+                        "param": "entity_id",
+                        "label": "Switch Zone"
+                      },
+                      {
+                        "param": "horizon",
+                        "label": "Horizon",
+                        "default": "all"
+                      }
+                    ],
+                    "stacked_series": [
+                      "Commercial Baseload (MW)",
+                      "Residential Baseload (MW)",
+                      "Commercial Heating (MW)",
+                      "Electric Baseboard (MW)",
+                      "Heat Pump Compressor (MW)",
+                      "Heat Pump Aux Strip <=35F (MW)",
+                      "Commercial Cooling (MW)",
+                      "Central AC Gas+AC Cooling (MW)",
+                      "Heat Pump Cooling (MW)"
+                    ],
+                    "series_styles": {
+                      "Measured Switch-Zone AMI (MW)": {
+                        "width": 2.3
+                      }
+                    },
+                    "series_colors": {
+                      "Measured Switch-Zone AMI (MW)": "#059669",
+                      "Commercial Baseload (MW)": "#475569",
+                      "Residential Baseload (MW)": "#94a3b8",
+                      "Electric Baseboard (MW)": "#f59e0b",
+                      "Heat Pump Compressor (MW)": "#f97316",
+                      "Heat Pump Aux Strip <=35F (MW)": "#dc2626",
+                      "Commercial Heating (MW)": "#7c3aed",
+                      "Heat Pump Cooling (MW)": "#38bdf8",
+                      "Central AC Gas+AC Cooling (MW)": "#0369a1",
+                      "Commercial Cooling (MW)": "#a855f7"
+                    }
+                  },
+                  "datasets": [],
+                  "format": "plotly",
+                  "scope": "entity",
+                  "width": 900,
+                  "height": 460
+                },
+                "lens": {
+                  "enabled": true,
+                  "start": "2025-01-17T00:00:00Z",
+                  "end": "2025-01-27T00:00:00Z"
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "sort_order": 7,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Every detected switching event and permanent feeder cutover can be audited directly with the Magnifying Glass! Starting on the Aug 20, 2025 permanent cutover (Prairie Rd REC-932 -> Vogt Rd REC-935, 2.10 MW, confidence 0.99), notice how the emerald Pair Total Conservation line remains completely continuous while red drops to 0 MW and blue steps up to 2.1 MW. Switch the dropdown above to inspect any of the 40 transient & 1-to-2 split transfers.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "List the top 10 longest switching events in ext_nlr_flf.switching_events_review_hourly."
+      ],
+      "perspective": {
+        "name": "EPUD Board \u2014 7. Detected Switch Events & Cutover Reviewer",
+        "description": "",
+        "config": {
+          "version": 1,
+          "mapView": {
+            "latitude": 44.08,
+            "longitude": -123.15,
+            "zoom": 9.8,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "chartFrames": [],
+          "chartBoard": {
+            "enabled": true,
+            "layout": "stack",
+            "title": "EPUD Detected Switch Events & Permanent Cutover Reviewer",
+            "widgets": [
+              {
+                "id": "epud-switch-events-reviewer",
+                "title": "Detected Switching Event \u2014 Raw vs. Bandaged SCADA & Energy Conservation",
+                "subtitle": "Solid = Raw SCADA (Red From, Blue To) | Dashed = Bandaged | Emerald = Pair Sum Conservation",
+                "colSpan": 2,
+                "height": 560,
+                "extName": "nlr-flf",
+                "chartName": "epud_switching_events_review",
+                "entityId": "CUTOVER_01_20250820",
+                "entityName": "2025-08-20 | Prairie Rd -> Vogt Rd (Permanent Cutover)",
+                "params": {
+                  "event_kind": "All"
+                },
+                "chartSpec": {
+                  "name": "epud_switching_events_review",
+                  "display_name": "EPUD Detected Switch Events & Permanent Cutover Reviewer",
+                  "chart_type": "line",
+                  "chart_options": {
+                    "time_axis": "timestamp",
+                    "value_label": "Feeder Load",
+                    "value_unit": "MW",
+                    "selectors": [
+                      {
+                        "param": "event_kind",
+                        "label": "Event Type",
+                        "default": "All"
+                      },
+                      {
+                        "param": "entity_id",
+                        "label": "Switch Event"
+                      }
+                    ],
+                    "series_styles": {
+                      "From Feeder Raw SCADA (MW)": {
+                        "width": 2.4
+                      },
+                      "From Feeder Bandaged (MW)": {
+                        "width": 2.0,
+                        "dash": "dash"
+                      },
+                      "To Feeder Raw SCADA (MW)": {
+                        "width": 2.4
+                      },
+                      "To Feeder Bandaged (MW)": {
+                        "width": 2.0,
+                        "dash": "dash"
+                      },
+                      "Pair Total Conservation (MW)": {
+                        "width": 2.6
+                      }
+                    },
+                    "series_colors": {
+                      "From Feeder Raw SCADA (MW)": "#dc2626",
+                      "From Feeder Bandaged (MW)": "#991b1b",
+                      "To Feeder Raw SCADA (MW)": "#2563eb",
+                      "To Feeder Bandaged (MW)": "#1e3a8a",
+                      "Pair Total Conservation (MW)": "#059669"
+                    }
+                  },
+                  "datasets": [],
+                  "format": "plotly",
+                  "scope": "entity",
+                  "width": 900,
+                  "height": 460
+                },
+                "lens": {
+                  "enabled": true,
+                  "start": "2025-08-17T00:00:00Z",
+                  "end": "2025-08-23T00:00:00Z"
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "sort_order": 8,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
+      "narration": "Active power alone cannot tell a commercial electric resistance furnace apart from a commercial heat pump or an industrial motor. By pulling 20 months of 5-minute C&I reactive power (KVARH_USAGE, dashed purple MVAR line), every commercial meter reveals its physical signature: resistive heating adds MW at unity power factor (dQ/dP \u2248 0, crimson), heat pumps and RTU cooling add lagging reactive power (dQ/dP \u2248 0.40, amber/blue), and summer agricultural irrigation pumps surge with PF \u2248 0.83 (emerald). Drag the Magnifying Glass between the Jan 2025 Cold Snap and Jul 2025 Heatwave to see MVAR stay flat during resistive heating and surge during summer cooling & irrigation.",
+      "auto_advance_ms": null,
+      "suggested_prompts": [
+        "Compare peak Commercial Electric Resistance Heat (MW) vs Commercial Heat Pump Heating (MW) in ext_nlr_flf.ci_reactive_disagg_hourly.",
+        "What was the peak Summer Irrigation & Ag Pumps (MW) and Measured C&I Reactive Power (MVAR) in July 2024 vs July 2025?"
+      ],
+      "perspective": {
+        "name": "EPUD Board \u2014 8. C&I Reactive-Power Thermal Split",
+        "description": "",
+        "config": {
+          "version": 1,
+          "mapView": {
+            "latitude": 44.08,
+            "longitude": -123.15,
+            "zoom": 9.8,
+            "bearing": 0,
+            "pitch": 0
+          },
+          "chartFrames": [],
+          "chartBoard": {
+            "enabled": true,
+            "layout": "stack",
+            "title": "EPUD C&I Reactive-Power Thermal Disaggregation (20-Month KVARH_USAGE)",
+            "widgets": [
+              {
+                "id": "epud-ci-reactive-thermal-split",
+                "title": "C&I Thermal Split \u2014 Electric Resistance vs. Heat Pump vs. Gas+AC Cooling & Irrigation",
+                "subtitle": "Stacked bottom-up C&I end-uses (MW) + Measured 2025 C&I Active Power (solid black) + 20-Month Measured C&I Reactive Power (dashed purple MVAR)",
+                "colSpan": 2,
+                "height": 560,
+                "extName": "nlr-flf",
+                "chartName": "epud_ci_reactive_thermal_disagg",
+                "entityId": "all",
+                "entityName": "EPUD C&I Fleet (20 Months)",
+                "params": {
+                  "horizon": "all"
+                },
+                "chartSpec": {
+                  "name": "epud_ci_reactive_thermal_disagg",
+                  "display_name": "EPUD C&I Reactive-Power Thermal Split (Heat Pump vs. Electric Resistance vs. Irrigation)",
+                  "chart_type": "line",
+                  "chart_options": {
+                    "time_axis": "timestamp",
+                    "value_label": "C&I Load / Reactive Power",
+                    "value_unit": "MW / MVAR",
+                    "selectors": [
+                      {
+                        "param": "horizon",
+                        "label": "Horizon",
+                        "default": "all",
+                        "options": [
+                          {
+                            "value": "all",
+                            "label": "All 20 Months (May 2024 \u2013 Dec 2025)"
+                          },
+                          {
+                            "value": "2025",
+                            "label": "2025 (Measured P + Measured Q)"
+                          },
+                          {
+                            "value": "2024",
+                            "label": "2024 (OOS P + Measured Q)"
+                          }
+                        ]
+                      }
+                    ],
+                    "stacked_series": [
+                      "C&I Baseload & Non-Thermal (MW)",
+                      "Commercial Electric Resistance Heat (MW)",
+                      "Commercial Heat Pump Heating (MW)",
+                      "Commercial Other/School Heating (MW)",
+                      "Commercial Heat Pump Cooling (MW)",
+                      "Commercial Gas+AC / RTU Cooling (MW)",
+                      "Summer Irrigation & Ag Pumps (MW)"
+                    ],
+                    "series_styles": {
+                      "Measured C&I Active Power (MW)": {
+                        "width": 2.2
+                      },
+                      "Measured C&I Reactive Power (MVAR)": {
+                        "width": 2.0,
+                        "dash": "dash"
+                      }
+                    },
+                    "series_colors": {
+                      "Measured C&I Active Power (MW)": "#111827",
+                      "Measured C&I Reactive Power (MVAR)": "#9333ea",
+                      "C&I Baseload & Non-Thermal (MW)": "#64748b",
+                      "Commercial Electric Resistance Heat (MW)": "#dc2626",
+                      "Commercial Heat Pump Heating (MW)": "#f59e0b",
+                      "Commercial Other/School Heating (MW)": "#fb923c",
+                      "Commercial Heat Pump Cooling (MW)": "#0ea5e9",
+                      "Commercial Gas+AC / RTU Cooling (MW)": "#2563eb",
+                      "Summer Irrigation & Ag Pumps (MW)": "#10b981"
+                    }
+                  },
+                  "datasets": [],
+                  "format": "plotly",
+                  "scope": "entity",
+                  "width": 900,
+                  "height": 460
+                },
+                "lens": {
+                  "enabled": true,
+                  "start": "2025-01-17T00:00:00Z",
+                  "end": "2025-01-27T00:00:00Z"
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "sort_order": 9,
+      "transition_type": "fade",
+      "transition_duration_ms": 1000,
       "narration": "Stepping into a map-based chapter automatically transitions out of the Chart-Only Workspace back to the geographic view. Mapping 20,886 classified meters across 20 EPUD feeders flags Cheshire REC-933 (+29%) and Prairie Rd REC-932 (+20%) for 2035 N-1 reinforcement.",
       "auto_advance_ms": null,
       "suggested_prompts": [
         "List all feeders in ext_nlr_flf.feeder_hvac_saturation_2035 sorted by win_2035_mw descending."
       ],
       "perspective": {
-        "name": "EPUD Board \u2014 6. 2035 Feeder N-1 Planning",
+        "name": "EPUD Board \u2014 9. 2035 Feeder N-1 Planning",
         "description": "",
         "config": {
           "version": 1,

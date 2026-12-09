@@ -365,6 +365,30 @@ function buildTraces(data, chartType, chartOptions, isDark = false) {
 }
 
 /**
+ * Carry forward user-toggled legend visibility (`visible: 'legendonly' | false | true`)
+ * from the currently rendered Plotly traces (`node.data`) onto freshly rebuilt traces,
+ * matched by trace `name`, so panning/filtering data (e.g. Magnifying Glass brush)
+ * does not re-enable series the user explicitly turned off.
+ */
+export function preserveTraceVisibility(traces, prevData) {
+  if (!Array.isArray(traces) || !traces.length || !Array.isArray(prevData) || !prevData.length) {
+    return traces;
+  }
+  const visByName = new Map();
+  for (const t of prevData) {
+    if (t?.name != null && t.visible !== undefined) {
+      visByName.set(String(t.name), t.visible);
+    }
+  }
+  if (visByName.size === 0) return traces;
+  return traces.map((t) => {
+    if (!t || t.name == null || t.visible !== undefined) return t;
+    const prevVis = visByName.get(String(t.name));
+    return prevVis !== undefined ? { ...t, visible: prevVis } : t;
+  });
+}
+
+/**
  * PlotlyChart — lazy-loaded Plotly.js renderer for extension charts.
  *
  * Props:
@@ -377,6 +401,7 @@ function buildTraces(data, chartType, chartOptions, isDark = false) {
  */
 export default function PlotlyChart({ data, chartSpec, onPointClick, fillParent }) {
   const containerRef = useRef(null);
+  const prevChartKeyRef = useRef(null);
   const [Plotly, setPlotly] = useState(null);
   const [loading, setLoading] = useState(true);
   const theme = useTheme();
@@ -415,6 +440,7 @@ export default function PlotlyChart({ data, chartSpec, onPointClick, fillParent 
   // combined with a `Plotly.purge` cleanup wiped + redrew on every render
   // — that's the visible flash when an unrelated control changes.
   const chartType = chartSpec?.chart_type || 'line';
+  const chartKey = `${chartSpec?.name || ''}::${chartType}`;
   const optionsKey = JSON.stringify(chartSpec?.chart_options ?? null);
 
   useEffect(() => {
@@ -447,12 +473,16 @@ export default function PlotlyChart({ data, chartSpec, onPointClick, fillParent 
     }
     const useExplicitSize = displayScale !== 1;
 
-    const { data: traces, layout } = buildTraces(
+    const { data: builtTraces, layout } = buildTraces(
       data,
       chartType,
       chartSpec?.chart_options,
       isDark,
     );
+    const traces = prevChartKeyRef.current === chartKey
+      ? preserveTraceVisibility(builtTraces, node.data)
+      : builtTraces;
+    prevChartKeyRef.current = chartKey;
 
     const themedLayout = buildThemedPlotlyLayout(layout, {
       isDark, displayScale, width: w, height: h,
@@ -481,7 +511,7 @@ export default function PlotlyChart({ data, chartSpec, onPointClick, fillParent 
     // No purge in cleanup — Plotly.react handles incremental updates.
     // The purge-on-unmount lives in a separate effect below so the chart
     // doesn't get wiped between renders when chartSpec identity churns.
-  }, [Plotly, data, chartType, optionsKey, isDark, hasDirectTraces, displayScale, size]);
+  }, [Plotly, data, chartType, chartKey, optionsKey, isDark, hasDirectTraces, displayScale, size]);
 
   // Unmount cleanup — runs once when the component is removed (popup
   // dismissed, layer hidden, etc.), not between renders.
