@@ -81,7 +81,7 @@ export function normalizeChartBoardConfig(raw) {
   }
   const widgets = Array.isArray(raw.widgets)
     ? raw.widgets
-      .filter((w) => w && typeof w === 'object' && w.extName && (w.chartName || w.chartSpec?.name))
+      .filter((w) => w && typeof w === 'object' && (w.extName || w.sql) && (w.chartName || w.chartSpec?.name))
       .map((w, idx) => {
         const wParams = {};
         if (w.params && typeof w.params === 'object') {
@@ -95,7 +95,8 @@ export function normalizeChartBoardConfig(raw) {
           subtitle: w.subtitle || '',
           colSpan: w.colSpan === 2 ? 2 : 1,
           height: Number.isFinite(Number(w.height)) ? Number(w.height) : 420,
-          extName: String(w.extName),
+          extName: w.extName ? String(w.extName) : '',
+          ...(w.sql ? { sql: String(w.sql) } : {}),
           chartName: String(w.chartName || w.chartSpec?.name || ''),
           entityId: w.entityId ? String(w.entityId) : '',
           entityName: w.entityName ? String(w.entityName) : '',
@@ -185,6 +186,9 @@ export function captureViewState({
       start_index: clockState.start_index ?? 0,
       end_index: clockState.end_index ?? 0,
       showClock: !!clockState.showClock,
+      ...(clockState.displayTimezone && clockState.displayTimezone !== 'local'
+        ? { displayTimezone: String(clockState.displayTimezone) }
+        : {}),
     } : null,
     // Chart frames: identify charts by (extName, chartName, entityId) AND
     // include the full chart spec so the destination doesn't have to

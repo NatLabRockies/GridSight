@@ -96,6 +96,7 @@ import {
 import { decodeCompareSlotParam, normalizeTileConfig } from "../lib/compareStyling.js";
 import { buildTileTreePreset, splitLeaf } from "../lib/compareTiling.js";
 import { TimeseriesBuffer } from "../lib/TimeseriesBuffer.js";
+import { formatClockTimestamp } from "../lib/clockTimezone.js";
 import useChartDAG from "../lib/useChartDAG.js";
 import { useCategoryColors } from "../lib/categoryColors.jsx";
 import bus, { openSyncedTab } from "../lib/stateBus.js";
@@ -1209,6 +1210,12 @@ export function App() {
     return (clockState.timestamps?.[clockState.index] ?? "").split(".")[0];
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [clockState.index, clockState.source, clockState.timestamps, versions.state.tsVersion]);
+
+  // Human-facing clock text converted to the viewer's native timezone (or explicit override) with TZ label.
+  const displayClockTime = useMemo(
+    () => formatClockTimestamp(currentTime, clockState.displayTimezone || "local"),
+    [currentTime, clockState.displayTimezone],
+  );
 
   // ONE unified clock drives all extensions and weather layers.
   // `overrideTimestampUtc` is only used as the initial anchor before the unified
@@ -2483,7 +2490,7 @@ export function App() {
                   onClockChange={updateClockState}
                   clockColor={clockUi.state.color}
                   onClockColorChange={clockUi.setColor}
-                  currentTimeLabel={currentTime}
+                  currentTimeLabel={displayClockTime}
                   genericLayers={map.state.configs.filter(lc => {
                     const ext = lc.source_extension || lc.extension_name;
                     return !ext || !disabledExtensions.has(ext);
@@ -2532,7 +2539,7 @@ export function App() {
           position={clockUi.state.position}
           fontSize={clockUi.state.fontSize}
           color={clockUi.state.color}
-          displayText={currentTime}
+          displayText={displayClockTime}
           onDragStart={() => ui.setDeckControl(false)}
           onDragStop={handleDragStop}
           onResizePointerDown={onClockResizePointerDown}

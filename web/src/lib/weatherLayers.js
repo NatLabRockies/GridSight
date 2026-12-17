@@ -82,6 +82,21 @@ export const WEATHER_PRESETS = [
     windStreamlinesEnabled: false,
     meshResolution: 5,
   },
+  {
+    id: 'ca_cats_feb2019_ar',
+    name: '2019 CA Atmospheric River (CATS)',
+    shortName: 'CA Atmospheric River 2019',
+    region: 'ca_cats_feb2019_ar',
+    startDate: '2019-02-13',
+    endDate: '2019-02-15',
+    defaultTimestampUtc: '2019-02-14T10:00:00Z',
+    center: { latitude: 36.8, longitude: -119.4, zoom: 5.6 },
+    defaultVariable: 'precip_mm',
+    radarEnabled: true,
+    choroplethEnabled: false,
+    windStreamlinesEnabled: true,
+    meshResolution: 5,
+  },
 ];
 
 export const WEATHER_VARIABLES = [

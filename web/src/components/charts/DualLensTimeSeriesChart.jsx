@@ -7,7 +7,7 @@ import Typography from '@mui/material/Typography';
 import SearchIcon from '@mui/icons-material/Search';
 import { useTheme } from '@mui/material/styles';
 
-import { fetchChartData, fetchExtensionCharts } from '../../lib/loaders.js';
+import { executeChartSQL, fetchChartData, fetchExtensionCharts } from '../../lib/loaders.js';
 import { mergeChartOptions } from '../../lib/chartTheme.js';
 import PlotlyChart from '../interaction/PlotlyChart.jsx';
 
@@ -29,8 +29,11 @@ function fmtShortDate(ms) {
   });
 }
 
-function fmtMonthTick(ms) {
+function fmtMonthTick(ms, totalSpanMs = 0) {
   const d = new Date(ms);
+  if (totalSpanMs > 0 && totalSpanMs < 45 * DAY_MS) {
+    return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+  }
   return d.toLocaleDateString('en-US', { month: 'short', year: '2-digit', timeZone: 'UTC' });
 }
 
@@ -121,12 +124,17 @@ export default function DualLensTimeSeriesChart({
     [effectiveParams],
   );
 
+  const widgetSql = widget?.sql || '';
+
   // Fetch full timeseries rows for this widget
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setError(null);
-    fetchChartData(extName, chartName, { entityId, project, scenario, params: effectiveParams })
+    const req = (!extName && widgetSql)
+      ? executeChartSQL(widgetSql)
+      : fetchChartData(extName, chartName, { entityId, project, scenario, params: effectiveParams });
+    req
       .then((res) => {
         if (cancelled) return;
         if (res?.error) {
@@ -144,7 +152,7 @@ export default function DualLensTimeSeriesChart({
         setLoading(false);
       });
     return () => { cancelled = true; };
-  }, [extName, chartName, entityId, project, scenario, paramsSig]);
+  }, [extName, chartName, widgetSql, entityId, project, scenario, paramsSig]);
 
   // Parse timestamps once and compute domain bounds
   const { parsed, minMs, maxMs } = useMemo(() => {
@@ -427,12 +435,11 @@ export default function DualLensTimeSeriesChart({
       )}
 
       {/* Top Detail Chart (full hourly stacked area + SCADA/AMI overlays for active lens) */}
-      <Box sx={{ width: '100%', height: detailHeight, minHeight: 260 }}>
+      <Box sx={{ position: 'relative', width: '100%', height: detailHeight, minHeight: 260 }}>
         <PlotlyChart
           data={detailRows}
           chartSpec={spec}
-          width="100%"
-          height={detailHeight}
+          fillParent
         />
       </Box>
 
@@ -451,7 +458,7 @@ export default function DualLensTimeSeriesChart({
               Full Horizon Overview ({fmtShortDate(minMs)} – {fmtShortDate(maxMs)}) — drag shaded lens or edges to inspect any window
             </Typography>
             <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.68rem' }}>
-              Peak: {overview.yMax.toFixed(1)} MW
+              Peak: {overview.yMax.toFixed(1)} {spec?.chart_options?.y_unit || (String(spec?.chart_options?.y_label || '').match(/\(([^)]+)\)/)?.[1]) || 'MW'}
             </Typography>
           </Stack>
           <Box sx={{ position: 'relative', width: '100%', height: 92 }}>
@@ -553,7 +560,7 @@ export default function DualLensTimeSeriesChart({
                     fontSize="10"
                     fill={isDark ? '#94a3b8' : '#475569'}
                   >
-                    {fmtMonthTick(tm)}
+                    {fmtMonthTick(tm, totalSpan)}
                   </text>
                 );
               })}

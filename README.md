@@ -58,6 +58,55 @@ it with the GAT extension, then import
 with **Import** under the story picker in the sidebar (or ask your agent to `import_story` and play
 it).
 
+## New analytical workspaces & overlays
+
+### Historical weather & storm radar overlays
+
+The [`gridsight-weather`](extensions/weather) extension pulls real historical ERA5 reanalysis and
+forecast weather meshes from Open-Meteo (zero API key required), plus IEM ASOS/METAR observations
+and locally cached **IEM NEXRAD Storm Radar** mosaics, into a Parquet/DuckDB cache (`ext_weather.*`).
+Layer live NEXRAD radar bands, temperature/freezing-front choropleths, precipitation/snow/ice
+accumulation, and animated wind streamlines directly onto the map — see
+[`docs/weather-extension-and-storm-visualization.md`](docs/weather-extension-and-storm-visualization.md).
+
+<p align="center">
+  <img src="docs/images/cats/cats-weather-radar-storm.gif" width="880"
+       alt="Historical February 14, 2019 California Atmospheric River NEXRAD storm radar and animated wind streamlines synced with animated CATS solar availability and 115–500 kV transmission">
+  <br><sub>Real February 14, 2019 California Atmospheric River (<code>ca_cats_feb2019_ar</code> preset): cached 15-minute IEM NEXRAD storm radar bands and animated wind streamlines synced to 15-minute ERA5-derived PVWatts solar availability across 724 CATS solar sites (shrinking &amp; dimming under storm bands, blooming bright gold in clear-sky breaks) over the 115–500 kV transmission backbone.</sub>
+</p>
+
+### Cross-scenario comparison workspace
+
+Compare up to six scenarios side by side without leaving the map. Drag the **Curtain Swipe**
+(`A | B`) divider across the grid for instant visual inspection, or switch to **Delta (`B − A`)**
+diverging maps, **N-Way Synchronized Grids** (Even Grid, Hero Left, Hero Top), and the **N-Way KPI
+Scorecard** with lossless load-sign and negative-generation storage accounting.
+
+<p align="center">
+  <img src="docs/images/cats/cats-compare-curtain.gif" width="880"
+       alt="Live Curtain Swipe (A | B) comparison across CATS-TEST weather-2012-prep and weather-2019-opflow scenarios">
+  <br><sub>Live <strong>Curtain Swipe (<code>A | B</code>)</strong> sweep on <code>CATS-TEST</code> comparing <code>weather-2012-prep</code> (left) against <code>weather-2019-opflow</code> (right).</sub>
+</p>
+
+| | |
+|---|---|
+| ![Diverging Delta (B - A)](docs/images/cats/cats-compare-delta.png) | ![3-Way Synchronized Grid](docs/images/cats/cats-compare-grid.png) |
+| **Diverging Delta (`B − A`).** Highlights net generator dispatch and transmission loading shifts across corridors. | **N-Way Synchronized Grid.** Linked pan/zoom across up to six scenario slices (Even Grid, Hero Left, Hero Top). |
+
+### Chart-only workspace & dual-lens magnifying glass
+
+When an analysis is pure time-series (load forecasting, dispatch stacks, or multi-year telemetry),
+switch to the **Chart-Only Workspace** (`ChartBoardWorkspace`) for a full-screen dashboard with
+stack or 2-column layouts, synchronized board controls, and an interactive **Dual-Lens Magnifying
+Glass** that keeps the full horizon in view while you drag or resize the high-resolution zoom
+window.
+
+<p align="center">
+  <img src="docs/images/cats/cats-chart-board-magnifying-glass.png" width="880"
+       alt="Chart-only workspace showing CATS California 2019 stacked generation by technology in GAT/NLR colors and system demand with the Dual-Lens Magnifying Glass active">
+  <br><sub>CATS California 2019 hourly generation stack (GAT/NLR technology palette) and system demand in the Chart-Only Workspace with the Dual-Lens Magnifying Glass focused on a 3-day window inside the 14-day overview strip.</sub>
+</p>
+
 ## Three ways to use GridSight
 
 ### With Claude Desktop on your Claude subscription
@@ -123,9 +172,18 @@ adjust them in the styler.
   layers, control the map and the clock, make charts, and save perspectives and stories.
 - **Power-system layers.** Generators with generation inside available capacity; transmission
   lines with animated loading and flow direction, or a static capacity view colored by voltage.
+- **Cross-scenario comparison.** Curtain swipe (`A | B`), diverging delta (`B − A`), N-way
+  synchronized map grids (up to 6 slices), and an N-way KPI scorecard drawer.
+- **Chart-only workspace & magnifying glass.** Full-screen no-GIS chart boards with synchronized
+  selectors and a draggable, resizable Dual-Lens Magnifying Glass over long time-series horizons.
+- **Historical weather & storm overlays.** Zero-key Open-Meteo ERA5 reanalysis/forecast meshes,
+  IEM ASOS/METAR stations, NEXRAD radar, temperature/precipitation choropleths, and animated wind
+  streamlines ([`docs/weather-extension-and-storm-visualization.md`](docs/weather-extension-and-storm-visualization.md)).
 - **Time-series animation.** Hourly results stream by day and play smoothly, with optional worker and GPU paths for large systems.
-- **Your data, your models.** Local DuckDB engine. Use Claude on your subscription, local or
-  open-weight models through Ollama or LiteLLM, or no AI at all.
+- **Local & HPC compute workflows.** Portable Artifact & Storage Root catalog (`gs_catalog.*`),
+  Torc YAML compute pipelines, and remote HPC backends ([`docs/data-catalog-and-hpc.md`](docs/data-catalog-and-hpc.md)).
+- **Your data, your models.** Local DuckDB engine and OS-keychain-backed extension secrets. Use
+  Claude on your subscription, local or open-weight models through Ollama or LiteLLM, or no AI at all.
 - **Extensions.** Pip-installable Python packages add data sources, controls, charts and shaders.
 - **Data lineage.** Every query, control change and saved view is tracked.
 

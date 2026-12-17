@@ -32,6 +32,7 @@ describe('weatherLayers', () => {
       'tx_uri_2021',
       'pnw_ice_2024',
       'pnw_heat_2021',
+      'ca_cats_feb2019_ar',
     ]);
   });
 

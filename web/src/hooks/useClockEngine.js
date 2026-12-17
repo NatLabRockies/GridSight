@@ -58,7 +58,7 @@ function payloadSig(s) {
   const ts = s.timestamps || [];
   return [
     s.animate, s.frequency, s.start_index, s.end_index,
-    s.startWallTime, s.startIndex, s.showClock,
+    s.startWallTime, s.startIndex, s.showClock, s.displayTimezone || 'local',
     s.startDate, s.endDate, s.min_index, s.max_index,
     ts.length, ts[0] || '', ts[ts.length - 1] || '',
   ].join(':');
@@ -76,6 +76,7 @@ const DEFAULT_STATE = {
   frequency: 750,
   animate: false,
   showClock: false,
+  displayTimezone: 'local',
   startWallTime: 0,
   startIndex: 0,
 };

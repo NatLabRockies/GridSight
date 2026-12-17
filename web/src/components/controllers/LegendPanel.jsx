@@ -41,19 +41,22 @@ function clampPx(v, lo, hi) {
   return Math.max(lo ?? 0, Math.min(hi ?? Infinity, v));
 }
 
-function SizeLegend({ label, samples, shape }) {
+function SizeLegend({ label, samples, shape, fillColor, strokeColor }) {
   return (
     <Box sx={{ px: 1.25, py: 0.75, my: 0.5, bgcolor: 'rgba(20,20,20,0.85)', backdropFilter: 'blur(6px)',
       border: '1px solid rgba(255,255,255,0.12)', borderRadius: 1.5 }}>
       <Typography variant="caption" sx={{ display: 'block', fontWeight: 600, mb: 0.5 }}>{label}</Typography>
-      <Box sx={{ display: 'flex', alignItems: 'flex-end', gap: 1.5 }}>
-        {samples.map(({ value, px }) => (
-          <Box key={value} sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+      <Box sx={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-around', gap: 1.5 }}>
+        {samples.map(({ value, label: sampleLabel, px }) => (
+          <Box key={String(value)} sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
             {shape === 'line'
-              ? <Box sx={{ width: 28, height: Math.max(1, px), bgcolor: 'text.secondary', borderRadius: 1 }} />
-              : <Box sx={{ width: Math.max(2, 2 * px), height: Math.max(2, 2 * px), borderRadius: '50%',
-                  border: '1px solid', borderColor: 'text.secondary', bgcolor: 'action.selected' }} />}
-            <Typography variant="caption" sx={{ fontSize: 10, mt: 0.25 }}>{value.toLocaleString()}</Typography>
+              ? <Box sx={{ width: 28, height: Math.max(1, px), bgcolor: strokeColor || 'text.secondary', borderRadius: 1 }} />
+              : <Box sx={{ width: Math.max(3, 2 * px), height: Math.max(3, 2 * px), borderRadius: '50%',
+                  border: '1px solid', borderColor: strokeColor || 'text.secondary',
+                  bgcolor: fillColor || 'action.selected' }} />}
+            <Typography variant="caption" sx={{ fontSize: 10, mt: 0.35 }}>
+              {sampleLabel ?? value.toLocaleString()}
+            </Typography>
           </Box>
         ))}
       </Box>
@@ -150,13 +153,51 @@ function deriveLegends(layerConfigs, visibility, localStyles) {
     // TransmissionLayer colors come from its own loading/capacity logic
     // (legends above), not from the raw time-series style mapping.
     for (const sm of lc.deck_layer_type === 'TransmissionLayer' ? [] : (lc.style_mappings ?? [])) {
-      // Only color mappings produce legends
-      if (sm.visual_property !== 'fill_color' && sm.visual_property !== 'get_color'
-          && sm.visual_property !== 'getColor' && sm.visual_property !== 'getFillColor') continue;
-
       const ovr = overrides[sm.id] ?? {};
       const stype = ovr.scale_type ?? sm.scale_type;
       const col = ovr.column ?? sm.column;
+
+      // Proportional point-size legend (e.g. categorical solar sites sized by available MW)
+      if ((sm.visual_property === 'getPointRadius' || sm.visual_property === 'getRadius')
+          && (ls.radiusUnits ?? 'meters') === 'pixels') {
+        const dMin = Number(ovr.domain_min ?? sm.domain_min ?? 0);
+        const dMax = Number(ovr.domain_max ?? sm.domain_max ?? 1);
+        const span = Math.max(1e-9, dMax - dMin);
+        const scale = Number(ls.radiusScale ?? 1);
+        const rMin = Number(ls.radiusMinPixels ?? 2);
+        const rMax = Number(ls.radiusMaxPixels ?? 24);
+        const fillRgba = toRgbaArray(ls.staticFillColor ?? [255, 201, 3, 240]);
+        const strokeRgba = toRgbaArray(ls.staticLineColor ?? [15, 23, 42, 220]);
+        const fillCss = `rgba(${fillRgba[0]}, ${fillRgba[1]}, ${fillRgba[2]}, ${(fillRgba[3] ?? 240) / 255})`;
+        const strokeCss = `rgba(${strokeRgba[0]}, ${strokeRgba[1]}, ${strokeRgba[2]}, ${(strokeRgba[3] ?? 220) / 255})`;
+        const rawTicks = [dMin + span * 0.15, dMin + span * 0.5, dMax];
+        const samples = rawTicks.map((v, idx) => {
+          const nice = v >= 10 ? Math.round(v) : Number(v.toFixed(1));
+          const norm = Math.max(0, Math.min(1, (v - dMin) / span));
+          const px = Math.min(18, clampPx(norm * scale, rMin, rMax));
+          return {
+            value: nice,
+            label: idx === rawTicks.length - 1 ? `${nice.toLocaleString()}+` : nice.toLocaleString(),
+            px,
+          };
+        });
+        legends.push({
+          layerId: lc.id,
+          layerName: lc.display_name || lc.name,
+          filterProperty: col,
+          label: ls.sizeLegendLabel || (col === '__value__' ? 'Size' : formatFieldLabel(col)),
+          type: 'size',
+          shape: 'circle',
+          fillColor: fillCss,
+          strokeColor: strokeCss,
+          samples,
+        });
+        continue;
+      }
+
+      // Color mappings produce continuous/categorical legends
+      if (sm.visual_property !== 'fill_color' && sm.visual_property !== 'get_color'
+          && sm.visual_property !== 'getColor' && sm.visual_property !== 'getFillColor') continue;
 
       if (stype === 'categorical') {
         const catColors = ovr.categoryColors ?? {};
@@ -414,8 +455,13 @@ export default function LegendPanel({
           if (legend.type === 'size') {
             return (
               <Box key={key}>
-                <SizeLegend label={`${legend.layerName}: ${legend.label}`}
-                  samples={legend.samples} shape={legend.shape} />
+                <SizeLegend
+                  label={`${legend.layerName}: ${legend.label}`}
+                  samples={legend.samples}
+                  shape={legend.shape}
+                  fillColor={legend.fillColor}
+                  strokeColor={legend.strokeColor}
+                />
               </Box>
             );
           }

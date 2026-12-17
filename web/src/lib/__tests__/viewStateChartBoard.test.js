@@ -145,4 +145,26 @@ describe('viewState chartBoard (chart-only workspace + dual-lens) round-trip', (
     });
     expect(viewStateMatches(snap, snapChanged)).toBe(false);
   });
+
+  it('preserves SQL-backed chartBoard widgets without an extension name', () => {
+    const board = {
+      enabled: true,
+      layout: 'stack',
+      title: 'CATS 2019 Dispatch Board',
+      widgets: [
+        {
+          id: 'cats-sql',
+          title: 'CATS Demand',
+          sql: 'SELECT timestamp, demand_gw FROM cats_load ORDER BY timestamp',
+          chartSpec: { name: 'cats_load', chart_type: 'line' },
+          lens: { enabled: true, start: '2019-04-14T00:00:00Z', end: '2019-04-17T00:00:00Z' },
+        },
+      ],
+    };
+    const norm = normalizeChartBoardConfig(board);
+    expect(norm.widgets).toHaveLength(1);
+    expect(norm.widgets[0].extName).toBe('');
+    expect(norm.widgets[0].sql).toContain('SELECT timestamp');
+    expect(norm.widgets[0].lens.enabled).toBe(true);
+  });
 });
