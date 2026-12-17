@@ -72,7 +72,10 @@ class WorkerSlot {
     this.worker.postMessage({ type: MSG.DISPOSE, layerId: id });
     this.refs--;
     if (this.refs <= 0) {
-      this.terminateTimer = setTimeout(() => this.terminate(), GRACE_MS);
+      this.terminateTimer = setTimeout(() => {
+        this.terminate();
+        if (slots.get(this.kind) === this) slots.delete(this.kind);
+      }, GRACE_MS);
     }
   }
 

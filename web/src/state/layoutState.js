@@ -20,6 +20,7 @@ export const INITIAL = {
     animation: false,
     display: false,
     extensions: false,
+    compute: false,
     agentIntegration: false,
     developer: false,
   },
@@ -55,7 +56,7 @@ export function reducer(state, action) {
         listItemOpen: {
           layers: false, data: false, inputControls: false,
           animation: false, display: false, extensions: false,
-          agentIntegration: false, developer: false,
+          compute: false, agentIntegration: false, developer: false,
         },
       };
 

@@ -20,6 +20,7 @@ dependencies = [
     # (relative paths below), so they stay in core deps and CI installs them.
     "gridsight-sdk",
     "gridsight-seds",
+    "gridsight-weather",
     "pdfplumber>=0.11.9",
     "openai>=1.30",
     "truststore>=0.9",
@@ -32,6 +33,7 @@ gridsight-sdk = { path = "../sdk", editable = true }
 # First-party extension bundled in this repo (in-repo relative path → works
 # in any checkout and every git worktree, no external symlink needed).
 gridsight-seds = { path = "../extensions/seds", editable = true }
+gridsight-weather = { path = "../extensions/weather", editable = true }
 # External extensions (GAT, DemandTldr) are NOT listed here — they live in
 # sibling repos that don't exist in CI. dev.sh installs them via
 # `uv pip install -e` after syncing, so they aren't in the lockfile and

@@ -20,15 +20,19 @@ import Chip from '@mui/material/Chip';
 import IconButton from '@mui/material/IconButton';
 import Button from '@mui/material/Button';
 import RestartAltIcon from '@mui/icons-material/RestartAlt';
+import FormControl from '@mui/material/FormControl';
+import Select from '@mui/material/Select';
+import MenuItem from '@mui/material/MenuItem';
+import { CLOCK_TIMEZONE_PRESETS, formatClockTimestamp } from '../../lib/clockTimezone.js';
 
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
 
-/** Format a timestamp string for display, stripping fractional seconds. */
-function fmtTimestamp(ts) {
+/** Format a timestamp string for display in the active viewer/display timezone. */
+function fmtTimestamp(ts, displayTimezone = 'local') {
   if (!ts) return '—';
-  return ts.split('.')[0].replace('T', ' ');
+  return formatClockTimestamp(ts, displayTimezone);
 }
 
 /**
@@ -79,12 +83,13 @@ export default function ClockController({
   const speed = frequencyToSpeed(props.frequency);
 
   // Derive current timestamp label — prefer the buffer-derived label from App.
-  const currentLabel = currentTimeLabel || fmtTimestamp(ts[localIndex]);
+  const displayTz = props.displayTimezone || 'local';
+  const currentLabel = currentTimeLabel || fmtTimestamp(ts[localIndex], displayTz);
 
   // Playback slider value-label formatter: show the timestamp instead of the index.
   const valueLabelFormat = useMemo(() => {
-    return (val) => fmtTimestamp(ts[val]) || String(val);
-  }, [ts]);
+    return (val) => fmtTimestamp(ts[val], displayTz) || String(val);
+  }, [ts, displayTz]);
 
   // --- Date range → index mapping ---
   function handleWindowStartChange(newVal) {
@@ -310,23 +315,42 @@ export default function ClockController({
 
         <Divider />
 
-        {/* ── Show clock toggle + color ─────────────────────────── */}
-        <Stack direction="row" alignItems="center" spacing={1}>
-          <Switch
-            size="small"
-            checked={props.showClock}
-            onChange={(e) => onChange({ ...props, showClock: e.target.checked })}
-          />
-          <Typography variant="body2">Show overlay clock</Typography>
-          {props.showClock && (
-            <input
-              type="color"
-              value={clockColor ?? '#f0f0f0'}
-              onChange={(e) => onClockColorChange?.(e.target.value)}
-              title="Clock text color"
-              style={{ width: 28, height: 28, border: 'none', padding: 0, cursor: 'pointer', background: 'transparent' }}
+        {/* ── Show clock toggle + color + timezone ──────────────── */}
+        <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={1} flexWrap="wrap" useFlexGap>
+          <Stack direction="row" alignItems="center" spacing={1}>
+            <Switch
+              size="small"
+              checked={props.showClock}
+              onChange={(e) => onChange({ ...props, showClock: e.target.checked })}
             />
-          )}
+            <Typography variant="body2">Show overlay clock</Typography>
+            {props.showClock && (
+              <input
+                type="color"
+                value={clockColor ?? '#f0f0f0'}
+                onChange={(e) => onClockColorChange?.(e.target.value)}
+                title="Clock text color"
+                style={{ width: 28, height: 28, border: 'none', padding: 0, cursor: 'pointer', background: 'transparent' }}
+              />
+            )}
+          </Stack>
+          <Stack direction="row" alignItems="center" spacing={0.75}>
+            <Typography variant="caption" color="text.secondary">Timezone</Typography>
+            <FormControl size="small" sx={{ minWidth: 145 }}>
+              <Select
+                value={props.displayTimezone || 'local'}
+                aria-label="Clock timezone"
+                onChange={(e) => onChange({ ...props, displayTimezone: e.target.value })}
+                sx={{ height: 28, fontSize: '0.78rem' }}
+              >
+                {CLOCK_TIMEZONE_PRESETS.map((opt) => (
+                  <MenuItem key={opt.value} value={opt.value} sx={{ fontSize: '0.8rem' }}>
+                    {opt.label}
+                  </MenuItem>
+                ))}
+              </Select>
+            </FormControl>
+          </Stack>
         </Stack>
 
       </Stack>

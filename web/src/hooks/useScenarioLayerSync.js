@@ -7,29 +7,9 @@ import {
 } from '../lib/loaders.js';
 import { buildDataIndex } from '../lib/layer_generators.js';
 import { isAbortError } from '../lib/requestControl.js';
+import { scenarioScopedLayers } from '../lib/extensionDomains.js';
 
-// Scope the loaded layer set to the active selection. `/api/layers/all` returns
-// every layer across every project+scenario, so without this a multi-project /
-// multi-scenario extension (e.g. Grid, which has Demo/Base, Demo/test AND
-// test/test) would load every combination at once. Rule: the ACTIVE extension
-// (the one owning the current project) shows only its selected project+scenario;
-// OTHER extensions pass through with their own layers (multi-extension
-// coexistence). Layer entries carry `.project`/`.scenario`/`.source_extension`
-// from getAllLayers.
-export function scenarioScopedLayers(layers, scenarioState, activeExtName) {
-  const proj = scenarioState?.project;
-  const scen = scenarioState?.scenario;
-  if (!proj || !scen || !Array.isArray(layers)) return layers;
-  return layers.filter((l) => {
-    const ext = l.source_extension || l.extension_name;
-    if (activeExtName && ext) {
-      // Active extension → only its selected project+scenario; others pass.
-      return ext !== activeExtName || (l.project === proj && l.scenario === scen);
-    }
-    // Unknown active extension → scope by project only (previous behavior).
-    return l.project !== proj || !l.scenario || l.scenario === scen;
-  });
-}
+export { scenarioScopedLayers };
 
 export function useScenarioLayerSync({
   scenarioState,
@@ -147,7 +127,10 @@ export function useScenarioLayerSync({
 
   // ── Layer data loading helper ────────────────────────────────────────────
   // Shared by initial mount, scenario change, and handleGenericLayerAdded.
-  async function bootstrapLayers(layers, { replace = false, scenarioGen = null, signal = null } = {}) {
+  async function bootstrapLayers(
+    layers,
+    { replace = false, forceReloadData = false, scenarioGen = null, signal = null } = {},
+  ) {
     // Single choke point for every load path (scenario-sync + enable/toggle +
     // reload-layers): scope to the active extension's selected project+scenario
     // so a multi-project/scenario extension (Grid) doesn't load every
@@ -156,13 +139,39 @@ export function useScenarioLayerSync({
     const activeExtName = extensions.find(
       (e) => (e.projects || []).includes(scenarioState.project),
     )?.name;
-    layers = scenarioScopedLayers(layers, scenarioState, activeExtName);
+    const overlayExtNames = new Set(
+      extensions.filter((e) => e.scope === 'overlay').map((e) => e.name),
+    );
+    layers = scenarioScopedLayers(layers, scenarioState, activeExtName, overlayExtNames);
     // Stale-write guard. When `scenarioGen` is supplied, every async
     // continuation below checks `scenarioGenRef.current` against it and
     // bails when the user has navigated to a different scenario. When
     // omitted (callers like extension toggle / chat-driven actions
     // that aren't scenario-bound), the check is a no-op.
     const isStale = () => scenarioGen != null && scenarioGenRef.current !== scenarioGen;
+
+    if (forceReloadData && !isStale()) {
+      // Live hot-reload (e.g. after POST /api/extensions/{ext}/refresh):
+      // evict cached timeseries buffers and reset clock timestamps so freshly
+      // exported bundles re-fetch their partitions, dates, and geo/data in place.
+      timeseriesBuffersRef.current = new Map();
+      layerToDatasetsRef.current = new Map();
+      map.replaceGeoMap({});
+      map.replaceDataMap({});
+      updateClockState((prev) => ({
+        ...prev,
+        source: 'scenario',
+        timestamps: [],
+        startDate: null,
+        endDate: null,
+        start_index: 0,
+        end_index: 0,
+        min_index: 0,
+        max_index: 0,
+        index: 0,
+        animate: false,
+      }));
+    }
 
     if (!Array.isArray(layers) || layers.length === 0) {
       if (replace && !isStale()) map.setConfigs([]);
@@ -200,6 +209,21 @@ export function useScenarioLayerSync({
         if (default_visible === false) {
           initVisibility[layer.id] = false;
         }
+      }
+      // Layers belonging to a different (non-active) extension stay available
+      // in the Layers panel for multi-extension overlays, but start hidden
+      // unless the user (or a story chapter) explicitly enabled them. This
+      // prevents bundled extensions like SEDS from blanketing another
+      // extension's scenario map on first load.
+      const layerExt = layer.source_extension || layer.extension_name;
+      if (
+        activeExtName
+        && layerExt
+        && layerExt !== activeExtName
+        && !(layer.id in map.state.visibility)
+        && !(layer.id in initVisibility)
+      ) {
+        initVisibility[layer.id] = false;
       }
       // Auto-apply the layer's default painting (a saved style snapshot) over
       // default_style so a chosen look survives a reload.
@@ -301,10 +325,12 @@ export function useScenarioLayerSync({
                       // Only initialize the clock from the first buffer to load.
                       // Subsequent buffers (e.g. availability for renewable layers)
                       // share the same time axis and would otherwise reset index to 0.
-                      if (prev.timestamps && prev.timestamps.length > 0) return prev;
+                      if (prev.source !== 'weather' && prev.timestamps && prev.timestamps.length > 0) return prev;
                       return {
                         ...prev,
+                        source: 'scenario',
                         timestamps,
+                        timezone: b.timezone ?? null,
                         startDate: b.dates[0],
                         endDate: b.dates[b.dates.length - 1],
                         start_index: 0,
@@ -317,6 +343,35 @@ export function useScenarioLayerSync({
                   }
                 })
                 .catch((e) => console.warn(`[App] buffer init failed for dataset ${dsId}:`, e));
+            } else {
+              // Buffer is already cached (e.g. extension toggled off/on);
+              // ensure clockState is still populated if it was reset.
+              const existing = timeseriesBuffersRef.current.get(dsId);
+              if (existing && existing.totalRows > 0) {
+                existing.getDataAtIndex(0);
+                versions.bumpTs();
+                const timestamps = [];
+                for (const date of existing.dates) {
+                  const count = existing.rowCounts[date] ?? 0;
+                  for (let i = 0; i < count; i++) timestamps.push(date);
+                }
+                updateClockState((prev) => {
+                  if (prev.source !== 'weather' && prev.timestamps && prev.timestamps.length > 0) return prev;
+                  return {
+                    ...prev,
+                    source: 'scenario',
+                    timestamps,
+                    timezone: existing.timezone ?? null,
+                    startDate: existing.dates[0],
+                    endDate: existing.dates[existing.dates.length - 1],
+                    start_index: 0,
+                    end_index: existing.totalRows - 1,
+                    min_index: 0,
+                    max_index: existing.totalRows - 1,
+                    index: 0,
+                  };
+                });
+              }
             }
           } else {
             try {
@@ -396,6 +451,7 @@ export function useScenarioLayerSync({
     map.replaceGeoMap({});
     map.replaceDataMap({});
     updateClockState({
+      source: 'scenario',
       timestamps: [],
       startDate: null,
       endDate: null,

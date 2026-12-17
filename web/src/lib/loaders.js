@@ -647,18 +647,59 @@ export async function fetchExtensionCharts(extName) {
   ));
 }
 
-export async function fetchChartData(extName, chartName, { entityId, project, scenario }) {
+function _serializeChartParams(params) {
+  if (!params || typeof params !== 'object') return '';
+  return Object.keys(params)
+    .sort()
+    .filter((k) => params[k] !== undefined && params[k] !== null)
+    .map((k) => `${k}=${String(params[k])}`)
+    .join('&');
+}
+
+export async function fetchChartData(extName, chartName, { entityId, project, scenario, params } = {}) {
+  const extraKey = _serializeChartParams(params);
   return cachedRequest(
-    `chart-data:${extName}::${chartName}::${project || ''}::${scenario || ''}::${entityId || ''}`,
+    `chart-data:${extName}::${chartName}::${project || ''}::${scenario || ''}::${entityId || ''}::${extraKey}`,
     () => {
-      const params = new URLSearchParams({
+      const qs = new URLSearchParams({
         entity_id: entityId || '',
         project: project || '',
         scenario: scenario || '',
       });
+      if (params && typeof params === 'object') {
+        for (const [k, v] of Object.entries(params)) {
+          if (v !== undefined && v !== null && k !== 'entity_id' && k !== 'project' && k !== 'scenario') {
+            qs.set(k, String(v));
+          }
+        }
+      }
       return apiFetch(
-        `/api/extensions/${encodeURIComponent(extName)}/charts/${encodeURIComponent(chartName)}/data?${params}`,
+        `/api/extensions/${encodeURIComponent(extName)}/charts/${encodeURIComponent(chartName)}/data?${qs}`,
         { name: 'fetchChartData' },
+      );
+    },
+  );
+}
+
+export async function fetchChartOptions(extName, chartName, { project, scenario, params } = {}) {
+  const extraKey = _serializeChartParams(params);
+  return cachedRequest(
+    `chart-options:${extName}::${chartName}::${project || ''}::${scenario || ''}::${extraKey}`,
+    () => {
+      const qs = new URLSearchParams({
+        project: project || '',
+        scenario: scenario || '',
+      });
+      if (params && typeof params === 'object') {
+        for (const [k, v] of Object.entries(params)) {
+          if (v !== undefined && v !== null && k !== 'project' && k !== 'scenario') {
+            qs.set(k, String(v));
+          }
+        }
+      }
+      return apiFetch(
+        `/api/extensions/${encodeURIComponent(extName)}/charts/${encodeURIComponent(chartName)}/options?${qs}`,
+        { name: 'fetchChartOptions' },
       );
     },
   );
@@ -899,10 +940,11 @@ export async function fetchGraphTopologyData(extensionName, topologyName, { proj
  * @param {string[]} [images] - base64-encoded images for vision models
  * @returns {Promise<ReadableStream>}
  */
-export async function sendChatMessage(message, conversationId = 'default', images = null, { webgpuAvailable = false, activeExtensions = null, activeStoryId = null, activePerspectiveId = null, visibleLayerIds = null, reasoningEffort = null, extraInstructions = null, model = null, provider = null, think = null } = {}) {
+export async function sendChatMessage(message, conversationId = 'default', images = null, { webgpuAvailable = false, activeExtensions = null, activeProject = null, activeStoryId = null, activePerspectiveId = null, visibleLayerIds = null, reasoningEffort = null, extraInstructions = null, model = null, provider = null, think = null } = {}) {
   const body = { message, conversation_id: conversationId, webgpu_available: webgpuAvailable };
   if (images?.length) body.images = images;
   if (activeExtensions) body.active_extensions = activeExtensions;
+  if (activeProject) body.active_project = activeProject;
   if (activeStoryId != null) body.active_story_id = activeStoryId;
   if (activePerspectiveId != null) body.active_perspective_id = activePerspectiveId;
   if (visibleLayerIds) body.visible_layer_ids = visibleLayerIds;
@@ -1497,3 +1539,429 @@ export async function joinRemoteCrossEnv(bus, { host, token, otp }) {
   setLastRemoteHost(host);
   return info;
 }
+
+// ── Plugins, Compute (Torc) & Workflows ──────────────────────────────────────
+
+export async function fetchAvailablePlugins(kind = '') {
+  const qs = kind ? `?kind=${encodeURIComponent(kind)}` : '';
+  const data = await apiFetch(`/api/plugins${qs}`, {
+    name: 'fetchAvailablePlugins',
+    cache: 'no-store',
+  });
+  return data?.plugins ?? [];
+}
+
+export async function installPlugin({ plugin, version = 'latest', background = true }) {
+  return apiFetch('/api/plugins/install', {
+    method: 'POST',
+    name: 'installPlugin',
+    body: { plugin, version, background },
+  });
+}
+
+export async function fetchTorcStatus() {
+  return apiFetch('/api/compute/torc/status', {
+    name: 'fetchTorcStatus',
+    cache: 'no-store',
+  });
+}
+
+export async function installTorc({ version = 'latest', background = true } = {}) {
+  return installPlugin({ plugin: 'torc', version, background });
+}
+
+export async function startLocalTorc() {
+  return apiFetch('/api/compute/torc/start', {
+    method: 'POST',
+    name: 'startLocalTorc',
+  });
+}
+
+export async function startLocalTorcDash() {
+  return apiFetch('/api/compute/torc/dash/start', {
+    method: 'POST',
+    name: 'startLocalTorcDash',
+  });
+}
+
+export async function stopLocalTorc() {
+  return apiFetch('/api/compute/torc/stop', {
+    method: 'POST',
+    name: 'stopLocalTorc',
+  });
+}
+
+export async function upsertComputeTarget(target) {
+  return apiFetch('/api/compute/targets', {
+    method: 'POST',
+    name: 'upsertComputeTarget',
+    body: target,
+  });
+}
+
+export async function deleteComputeTarget(name) {
+  return apiFetch(`/api/compute/targets/${encodeURIComponent(name)}`, {
+    method: 'DELETE',
+    name: 'deleteComputeTarget',
+  });
+}
+
+export async function setProjectHpcAccount(target, project, slurmAccount) {
+  if (!slurmAccount || !String(slurmAccount).trim()) {
+    return apiFetch(
+      `/api/compute/targets/${encodeURIComponent(target)}/project-accounts/${encodeURIComponent(project)}`,
+      { method: 'DELETE', name: 'deleteProjectHpcAccount' },
+    );
+  }
+  return apiFetch(
+    `/api/compute/targets/${encodeURIComponent(target)}/project-accounts/${encodeURIComponent(project)}`,
+    {
+      method: 'PUT',
+      name: 'setProjectHpcAccount',
+      body: { slurm_account: String(slurmAccount).trim() },
+    },
+  );
+}
+
+export async function testComputeTarget(name) {
+  return apiFetch(`/api/compute/targets/${encodeURIComponent(name)}/test`, {
+    method: 'POST',
+    name: 'testComputeTarget',
+  });
+}
+
+export async function syncWorkflowArtifacts(runId) {
+  return apiFetch(`/api/workflows/runs/${encodeURIComponent(runId)}/sync`, {
+    method: 'POST',
+    name: 'syncWorkflowArtifacts',
+  });
+}
+
+export async function fetchWorkflowTemplates(extension = '') {
+  const qs = extension ? `?extension=${encodeURIComponent(extension)}` : '';
+  const data = await apiFetch(`/api/workflows/templates${qs}`, {
+    name: 'fetchWorkflowTemplates',
+    cache: 'no-store',
+  });
+  return data?.templates ?? [];
+}
+
+export async function submitWorkflow({ extension, template, params = {}, target = 'local' }) {
+  return apiFetch('/api/workflows/submit', {
+    method: 'POST',
+    name: 'submitWorkflow',
+    body: { extension, template, params, target },
+  });
+}
+
+export async function fetchWorkflowRuns(limit = 30) {
+  const data = await apiFetch(`/api/workflows/runs?limit=${encodeURIComponent(limit)}`, {
+    name: 'fetchWorkflowRuns',
+    cache: 'no-store',
+  });
+  return data?.runs ?? [];
+}
+
+export async function fetchWorkflowRun(runId) {
+  return apiFetch(`/api/workflows/runs/${encodeURIComponent(runId)}`, {
+    name: 'fetchWorkflowRun',
+    cache: 'no-store',
+  });
+}
+
+export async function cancelWorkflowRun(runId) {
+  return apiFetch(`/api/workflows/runs/${encodeURIComponent(runId)}/cancel`, {
+    method: 'POST',
+    name: 'cancelWorkflowRun',
+  });
+}
+
+export async function retryWorkflowRun(runId) {
+  return apiFetch(`/api/workflows/runs/${encodeURIComponent(runId)}/retry`, {
+    method: 'POST',
+    name: 'retryWorkflowRun',
+  });
+}
+
+// ── Extension UI Panels (Capability.UI_PANELS) & Extension Tools ─────────────
+
+export async function fetchExtensionUiPanels({ project = '', scenario = '' } = {}) {
+  const qs = new URLSearchParams();
+  if (project) qs.set('project', project);
+  if (scenario) qs.set('scenario', scenario);
+  const suffix = qs.toString() ? `?${qs}` : '';
+  const data = await apiFetch(`/api/extensions/ui-panels${suffix}`, {
+    name: 'fetchExtensionUiPanels',
+    cache: 'no-store',
+  });
+  return data?.panels ?? [];
+}
+
+export async function fetchExtensionPanelHtml(extName, panelName, params = {}) {
+  const qs = new URLSearchParams();
+  for (const [k, v] of Object.entries(params || {})) {
+    if (v !== undefined && v !== null && v !== '') qs.set(k, String(v));
+  }
+  const suffix = qs.toString() ? `?${qs}` : '';
+  return apiFetch(
+    `/api/extensions/${encodeURIComponent(extName)}/panels/${encodeURIComponent(panelName)}${suffix}`,
+    {
+      name: 'fetchExtensionPanelHtml',
+      responseType: 'text',
+      cache: 'no-store',
+    },
+  );
+}
+
+export async function callExtensionTool(extName, toolName, args = {}) {
+  return apiFetch(
+    `/api/extensions/${encodeURIComponent(extName)}/tools/${encodeURIComponent(toolName)}`,
+    {
+      method: 'POST',
+      name: 'callExtensionTool',
+      body: { arguments: args },
+    },
+  );
+}
+
+/**
+ * Upload one or more files (Blob / File) to an extension's `Capability.FILE_UPLOAD` spec
+ * and poll `/api/extensions/upload-jobs/{job_id}` until completion.
+ *
+ * @param {string} extName
+ * @param {string} specName
+ * @param {{
+ *   fileGroup?: string,
+ *   file?: Blob|File,
+ *   fileName?: string,
+ *   files?: Array<{ file: Blob|File, fileName?: string }>,
+ *   formFields?: Record<string, any>,
+ *   onProgress?: (status: string) => void
+ * }} opts
+ */
+export async function uploadExtensionSpecFile(
+  extName,
+  specName,
+  { fileGroup = 'file', file, fileName, files, formFields = {}, onProgress } = {},
+) {
+  const form = new FormData();
+  if (Array.isArray(files) && files.length > 0) {
+    for (let i = 0; i < files.length; i += 1) {
+      const item = files[i];
+      const blob = item.file || item;
+      const resolvedName = item.fileName || blob?.name || `part_${i}.parquet`;
+      form.append(fileGroup, blob, resolvedName);
+    }
+  } else if (file) {
+    const resolvedName = fileName || file?.name || 'upload.bin';
+    form.append(fileGroup, file, resolvedName);
+  }
+  for (const [k, v] of Object.entries(formFields || {})) {
+    if (v !== undefined && v !== null) {
+      form.append(k, String(v));
+    }
+  }
+
+  const startResp = await apiFetch(
+    `/api/extensions/${encodeURIComponent(extName)}/upload/${encodeURIComponent(specName)}`,
+    {
+      method: 'POST',
+      name: 'uploadExtensionSpecFile',
+      body: form,
+    },
+  );
+  const jobId = startResp?.job_id || startResp?.data?.job_id;
+  if (!jobId) {
+    return startResp;
+  }
+
+  const deadline = Date.now() + 10 * 60 * 1000;
+  while (Date.now() < deadline) {
+    const poll = await apiFetch(
+      `/api/extensions/upload-jobs/${encodeURIComponent(jobId)}`,
+      {
+        name: 'pollExtensionUploadJob',
+        cache: 'no-store',
+      },
+    );
+    const job = poll?.data ?? poll;
+    onProgress?.(job?.status || 'running');
+    if (job?.status === 'success') {
+      return job?.result ?? job;
+    }
+    if (job?.status === 'error') {
+      throw new Error(job?.error || job?.result?.error || 'Upload failed');
+    }
+    await new Promise((r) => setTimeout(r, 350));
+  }
+  throw new Error('Upload timed out waiting for server job completion');
+}
+
+// ── Extension Credentials (OS Keychain / Secret Store) ───────────────────────
+
+export async function fetchExtensionCredentials(extName = '') {
+  const resp = await apiFetch('/api/extensions/credentials', {
+    name: 'fetchExtensionCredentials',
+    cache: 'no-store',
+  });
+  const list = resp?.extensions ?? resp?.data?.extensions ?? [];
+  if (extName) {
+    return list.find((e) => e.extension === extName) || null;
+  }
+  return list;
+}
+
+export async function saveExtensionCredentials(extName, values) {
+  return apiFetch(
+    `/api/extensions/${encodeURIComponent(extName)}/credentials`,
+    {
+      method: 'PUT',
+      name: 'saveExtensionCredentials',
+      body: { values },
+    },
+  );
+}
+
+export async function deleteExtensionCredential(extName, envVar) {
+  return apiFetch(
+    `/api/extensions/${encodeURIComponent(extName)}/credentials/${encodeURIComponent(envVar)}`,
+    {
+      method: 'DELETE',
+      name: 'deleteExtensionCredential',
+    },
+  );
+}
+
+async function resolveDefaultAgentModel() {
+  // 1. Respect the user's persisted Atlas Chat selection ("provider::model")
+  try {
+    const saved = localStorage.getItem('gridsight-chat-model') || '';
+    if (saved.includes('::')) {
+      const [provider, model] = saved.split('::', 2);
+      if (provider && model) return { provider, model };
+    }
+  } catch {
+    // ignore storage access errors
+  }
+
+  // 2. Fall back to backend default provider/model from /api/chat/config
+  try {
+    const cfg = await apiFetch('/api/chat/config', { name: 'fetchChatConfig', cache: 'no-store' });
+    if (cfg?.enabled === false) {
+      return { disabled: true, reason: cfg.disabled_reason || 'AI is disabled.' };
+    }
+    if (cfg?.default_provider && cfg?.default_model) {
+      return { provider: cfg.default_provider, model: cfg.default_model };
+    }
+  } catch {
+    // ignore
+  }
+
+  // 3. Fall back to the first available provider/model from /api/chat/models
+  try {
+    const resp = await apiFetch('/api/chat/models', { name: 'fetchChatModels', cache: 'no-store' });
+    const groups = resp?.providers ?? resp?.data?.providers ?? [];
+    for (const g of groups) {
+      if (g?.id && Array.isArray(g.models) && g.models.length > 0) {
+        const first = g.models[0];
+        const modelId = typeof first === 'string' ? first : (first?.id || first?.name || '');
+        if (modelId) return { provider: g.id, model: modelId };
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  return { provider: null, model: null };
+}
+
+/**
+ * Ask GridSight's default configured AI agent for a concise plain-English
+ * summary / troubleshooting diagnosis (used by extension UI panels).
+ *
+ * Streams SSE events from `/api/chat` with `reasoning_effort: "none"` and
+ * returns `{ summary, error, unconfigured? }`.
+ */
+export async function summarizeWithDefaultAgent(
+  prompt,
+  { activeExtensions = [], activeProject = '' } = {},
+) {
+  const resolved = await resolveDefaultAgentModel();
+  if (resolved.disabled) {
+    return { summary: '', error: null, unconfigured: true, reason: resolved.reason };
+  }
+  if (!resolved.provider || !resolved.model) {
+    return {
+      summary: '',
+      error: null,
+      unconfigured: true,
+      reason: 'No AI model selected yet. Open GridSight Chat (bottom-right) and pick a model from its dropdown.',
+    };
+  }
+
+  const convId = `panel-summary-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const resp = await apiFetch('/api/chat', {
+    method: 'POST',
+    name: 'summarizeWithDefaultAgent',
+    responseType: 'response',
+    body: {
+      message: prompt,
+      conversation_id: convId,
+      provider: resolved.provider,
+      model: resolved.model,
+      active_extensions: activeExtensions,
+      active_project: activeProject || null,
+      reasoning_effort: 'none',
+      think: false,
+      max_rounds: 1,
+      extra_instructions:
+        'Provide a concise 2-4 sentence plain-English summary of this data ingestion or API connector output. ' +
+        'Do not call any tools. If there is an error, explain the root cause clearly and give the exact next step to fix it.',
+    },
+  });
+
+  const reader = resp.body?.getReader?.();
+  if (!reader) {
+    return { summary: '', error: 'Streaming response unavailable' };
+  }
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let text = '';
+  let errMsg = null;
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split('\n');
+    buffer = lines.pop() || '';
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line.startsWith('data:')) continue;
+      const payload = line.slice(5).trim();
+      if (!payload) continue;
+      try {
+        const evt = JSON.parse(payload);
+        if (evt.type === 'token' && typeof evt.content === 'string') {
+          text += evt.content;
+        } else if (evt.type === 'error' && evt.message) {
+          errMsg = evt.message;
+        }
+      } catch {
+        // ignore non-JSON keepalive lines
+      }
+    }
+  }
+  // Clean up ephemeral summary conversation asynchronously
+  apiFetch(`/api/chat/${encodeURIComponent(convId)}`, {
+    method: 'DELETE',
+    name: 'clearPanelSummaryChat',
+  }).catch(() => {});
+
+  return { summary: text.trim(), error: errMsg };
+}
+
+
+
+
+

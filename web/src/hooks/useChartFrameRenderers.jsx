@@ -1,9 +1,11 @@
-import React from 'react';
+import React, { lazy, Suspense } from 'react';
 import AiChartPanel from '../components/charts/AiChartPanel.jsx';
 import BuiltinTimeseriesPanel from '../components/charts/BuiltinTimeseriesPanel.jsx';
 import ScenarioChartsPanel from '../components/charts/ScenarioChartsPanel.jsx';
 import ChartFrame from '../components/charts/ChartFrame.jsx';
 import { getPanelDef } from '../lib/panelRegistry.jsx';
+
+const CompareEntityChart = lazy(() => import('../components/compare/CompareEntityChart.jsx'));
 
 // Diagonal cascade for newly-opened floating charts. The old 30px step left
 // near-identical positions for ~768px-wide panels — they looked stacked and
@@ -49,6 +51,8 @@ export function useChartFrameRenderers(deps) {
     splitScenarioChart,
     candidateTitleFor,
     inputControlRefreshKey = 0,
+    compareStepIndex = null,
+    onCompareScrubStep,
   } = deps;
 
   function buildGroupedAiCharts() {
@@ -134,6 +138,36 @@ export function useChartFrameRenderers(deps) {
         </ChartFrame>
       );
     }
+    if (entry.kind === 'compare-entity') {
+      const c = entry.compare || {};
+      const title = c.entity?.properties?.name || c.entity?.entity_id || 'Compare Entity';
+      return (
+        <ChartFrame
+          key={entry.key}
+          frameKey={entry.key}
+          title={title}
+          anchorMode={entry.anchorMode}
+          onAnchorModeChange={(mode) => setScenarioChartAnchor(entry.key, mode)}
+          onClose={() => closeScenarioChart(entry.key)}
+          onTransfer={(targetTabId, mode) => transferScenarioChart(entry.key, targetTabId, mode)}
+          initialFloatPosition={cascade(280, 130, i)}
+          initialFloatSize={{ w: 720, h: 380 }}
+          geom={entry.geom}
+          onGeomChange={(g) => setScenarioChartGeom(entry.key, g)}
+        >
+          <Suspense fallback={null}>
+            <CompareEntityChart
+              entity={c.entity}
+              slots={c.slots}
+              baselineSlotId={c.baselineSlotId}
+              alignment={c.alignment}
+              stepIndex={compareStepIndex}
+              onScrubStep={onCompareScrubStep}
+            />
+          </Suspense>
+        </ChartFrame>
+      );
+    }
     if (entry.kind === 'builtin-ts') {
       const b = entry.builtin;
       return (
@@ -171,7 +205,7 @@ export function useChartFrameRenderers(deps) {
         anchorMode={entry.anchorMode}
         onAnchorModeChange={(mode) => setScenarioChartAnchor(entry.key, mode)}
         combineCandidates={openScenarioCharts
-          .filter((e) => e.key !== entry.key && e.kind !== 'builtin-ts' && e.kind !== 'panel')
+          .filter((e) => e.key !== entry.key && e.kind !== 'builtin-ts' && e.kind !== 'panel' && e.kind !== 'compare-entity')
           .map((e) => ({ key: e.key, title: candidateTitleFor(e) }))}
         onCombine={(sourceKey) => combineScenarioCharts(entry.key, sourceKey)}
         onSplit={(chartIndex) => splitScenarioChart(entry.key, chartIndex)}

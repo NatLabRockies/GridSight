@@ -175,13 +175,7 @@ def _run_dataset_profiler(dataset_id: int):
         session.close()
 
 
-async def _stream_and_hash(file: UploadFile, chunk_size: int = 1024 * 1024) -> tuple[str, bytes]:
-    hasher = hashlib.sha256()
-    chunks = []
-    while chunk := await file.read(chunk_size):
-        hasher.update(chunk)
-        chunks.append(chunk)
-    return hasher.hexdigest(), b"".join(chunks)
+from lib.storage import stream_and_hash as _stream_and_hash
 
 
 def _empty_series_response() -> Response:
@@ -589,6 +583,7 @@ async def getDatasetPartitions(dataset_id: int, request: Request, session: Sessi
                         "end": meta.end,
                         "total_rows": meta.total_rows,
                         "resolution_seconds": meta.resolution_seconds,
+                        "timezone": getattr(meta, "timezone", None),
                     })
                     session.commit()
                     return make_response(result)
@@ -824,6 +819,8 @@ async def getEntityTimeseries(dataset_id: int, entity_id: str, request: Request,
 
         timestamps = []
         values = []
+        detected_unit = None
+        from lib.units import read_field_unit
         for date_str in dates:
             try:
                 table = read_table_for_date(date_str)
@@ -836,6 +833,8 @@ async def getEntityTimeseries(dataset_id: int, entity_id: str, request: Request,
             ts_col = table.column(ds.timestamp_col)
             if entity_id not in table.column_names:
                 continue
+            if detected_unit is None:
+                detected_unit = read_field_unit(table.schema.field(entity_id))
             val_col = table.column(entity_id)
 
             for i in range(table.num_rows):
@@ -843,7 +842,10 @@ async def getEntityTimeseries(dataset_id: int, entity_id: str, request: Request,
                 v = val_col[i].as_py()
                 values.append(float(v) if v is not None else None)
 
-        return make_response({"timestamps": timestamps, "values": values}, cache_seconds=300)
+        payload = {"timestamps": timestamps, "values": values}
+        if detected_unit:
+            payload["unit"] = detected_unit
+        return make_response(payload, cache_seconds=300)
     except Exception as e:
         logging.exception("GET /api/datasets/.../entity/.../timeseries failed")
         return make_response(str(e), status=500)
@@ -905,6 +907,8 @@ async def getEntitySeriesWindow(
 
         ts_chunks: list = []
         val_chunks: list = []
+        val_unit_meta: dict[bytes, bytes] = {}
+        from lib.units import extract_unit_field_metadata
         for date_str in windowed_dates:
             try:
                 if is_extension:
@@ -924,6 +928,8 @@ async def getEntitySeriesWindow(
                 continue
             if entity_id not in table.column_names:
                 continue
+            if not val_unit_meta:
+                val_unit_meta = extract_unit_field_metadata(table.schema.field(entity_id))
             ts_chunks.append(table.column(ds.timestamp_col))
             val_chunks.append(table.column(entity_id))
 
@@ -951,7 +957,14 @@ async def getEntitySeriesWindow(
             ts_arr = ts_arr.take(idx)
             val_arr = val_arr.take(idx)
 
-        out = pa.table({"timestamp": ts_arr, "value": val_arr.cast(pa.float64())})
+        out_schema = pa.schema([
+            pa.field("timestamp", ts_arr.type),
+            pa.field("value", pa.float64(), metadata=val_unit_meta or None),
+        ])
+        out = pa.table(
+            {"timestamp": ts_arr, "value": val_arr.cast(pa.float64())},
+            schema=out_schema,
+        )
         buf = io.BytesIO()
         w = pa.ipc.new_stream(buf, out.schema)
         w.write_table(out)

@@ -18,7 +18,7 @@ describe('layoutState reducer', () => {
     expect(INITIAL.trayPoppedOut).toBe(false);
     expect(INITIAL.listItemOpen).toEqual({
       layers: false, data: false, inputControls: false, animation: false,
-      display: false, extensions: false, agentIntegration: false, developer: false,
+      display: false, extensions: false, compute: false, agentIntegration: false, developer: false,
     });
     expect(INITIAL.mapLegend).toBe(null);
     expect(INITIAL.previewSource).toBe(null);

@@ -25,10 +25,20 @@ class ChatContext:
     conversation_id: str
     ai_model: str
     user_id: int | None = None
+    active_project: str | None = None
+    autonomous: bool = False
+    max_workflow_runs: int | None = None
+    workflow_runs_submitted: int = 0
 
 # -- OpenAI-format tool definitions (consumed by ollama_client) --
 
 from lib.ai.tool_catalog import TOOL_DEFINITIONS, to_canonical  # noqa: F401  (re-exported)
+from lib.tools import UNIFIED_TOOLS
+from lib.tools.tile_routing import (
+    build_tile_basemap_payload,
+    build_tile_pan_payload,
+    normalize_basemap_features,
+)
 
 
 def execute_tool(
@@ -44,6 +54,19 @@ def execute_tool(
     # Accept legacy tool names (pre-canonicalization) by resolving to canonical.
     tool_name = to_canonical(tool_name)
     try:
+        if UNIFIED_TOOLS.has(tool_name):
+            return UNIFIED_TOOLS.dispatch(
+                tool_name,
+                arguments,
+                {
+                    "duckdb_engine": duckdb_engine,
+                    "registry": registry,
+                    "lineage_manager": lineage_manager,
+                    "chat_context": chat_context,
+                    "db": db,
+                    "inject_bus": _inject_bus,
+                },
+            )
         if tool_name == "query_data":
             return _exec_query(
                 arguments["sql"], duckdb_engine,
@@ -67,6 +90,60 @@ def execute_tool(
             return _exec_list_extensions(registry, db)
         elif tool_name == "set_extension_state":
             return _exec_set_extension_state(arguments, registry, db)
+        elif tool_name == "refresh_extension":
+            return _exec_refresh_extension(arguments, duckdb_engine, registry)
+        elif tool_name == "list_available_plugins":
+            return _exec_list_available_plugins(arguments, duckdb_engine, registry)
+        elif tool_name == "install_plugin":
+            return _exec_install_plugin(arguments, duckdb_engine, registry)
+        elif tool_name == "get_compute_status":
+            return _exec_get_compute_status()
+        elif tool_name == "start_local_torc":
+            return _exec_start_local_torc()
+        elif tool_name == "stop_local_torc":
+            return _exec_stop_local_torc()
+        elif tool_name == "upsert_compute_target":
+            return _exec_upsert_compute_target(arguments)
+        elif tool_name == "delete_compute_target":
+            return _exec_delete_compute_target(arguments)
+        elif tool_name == "set_project_hpc_account":
+            return _exec_set_project_hpc_account(arguments)
+        elif tool_name == "test_compute_target":
+            return _exec_test_compute_target(arguments)
+        elif tool_name == "sync_workflow_artifacts":
+            return _exec_sync_workflow_artifacts(arguments, duckdb_engine, registry)
+        elif tool_name == "list_workflow_templates":
+            return _exec_list_workflow_templates(arguments, registry)
+        elif tool_name == "submit_workflow":
+            return _exec_submit_workflow(
+                arguments, duckdb_engine, registry, chat_context=chat_context,
+            )
+        elif tool_name == "list_workflow_runs":
+            return _exec_list_workflow_runs(arguments)
+        elif tool_name == "get_workflow_run":
+            return _exec_get_workflow_run(arguments)
+        elif tool_name == "wait_for_workflow_run":
+            return _exec_wait_for_workflow_run(arguments)
+        elif tool_name == "retry_workflow_run":
+            return _exec_retry_workflow_run(arguments, duckdb_engine, registry)
+        elif tool_name == "cancel_workflow_run":
+            return _exec_cancel_workflow_run(arguments)
+        elif tool_name == "list_extension_domains":
+            return json.dumps(registry.list_domains(), default=str)
+        elif tool_name == "list_ui_panels":
+            return json.dumps(
+                {
+                    "panels": registry.list_ui_panels(
+                        project=arguments.get("project") or None,
+                        scenario=arguments.get("scenario") or None,
+                    )
+                },
+                default=str,
+            )
+        elif tool_name == "list_extension_tools":
+            return _exec_list_extension_tools(arguments, registry)
+        elif tool_name == "call_extension_tool":
+            return _exec_call_extension_tool(arguments, registry)
         elif tool_name == "set_input_controls":
             return _exec_set_input_controls(
                 arguments, registry,
@@ -94,9 +171,17 @@ def execute_tool(
         elif tool_name == "update_description":
             return _exec_update_description(arguments, db)
         elif tool_name == "save_memory":
-            return _exec_save_memory(arguments, db)
+            return _exec_save_memory(arguments, db, chat_context=chat_context)
         elif tool_name == "search_memory":
-            return _exec_search_memory(arguments, db)
+            return _exec_search_memory(arguments, db, chat_context=chat_context)
+        elif tool_name == "get_project_context":
+            return _exec_get_project_context(arguments, chat_context=chat_context)
+        elif tool_name == "read_project_context_file":
+            return _exec_read_project_context_file(arguments, chat_context=chat_context)
+        elif tool_name == "write_project_context_file":
+            return _exec_write_project_context_file(arguments, chat_context=chat_context)
+        elif tool_name == "link_project_workspace":
+            return _exec_link_project_workspace(arguments)
         elif tool_name == "search_artifacts":
             return _exec_search_artifacts(arguments, db)
         elif tool_name == "list_perspectives":
@@ -155,21 +240,22 @@ def _exec_query(
     lineage_manager: LineageManager | None = None,
     chat_context: ChatContext | None = None,
 ) -> str:
-    sql_lower = sql.strip().lower()
-    if not sql_lower.startswith("select") and not sql_lower.startswith("with"):
-        return json.dumps({"error": "Only SELECT/WITH queries are allowed"})
-    rows = engine.query_json(sql)
+    from lib.tools.sql_tools import execute_safe_sql
 
+    res = execute_safe_sql(engine.conn, engine._lock, sql, max_rows=200)
+    if res.get("error"):
+        return json.dumps(res, default=str)
+
+    rows = res.get("rows") or []
     # Record lineage for AI-generated queries
     if lineage_manager and chat_context:
         _record_query_lineage(
             sql, len(rows), lineage_manager, chat_context,
         )
 
-    # Cap output size to avoid overwhelming the LLM context
-    result = json.dumps(rows[:200], default=str)
-    if len(rows) > 200:
-        result += f"\n... ({len(rows)} total rows, showing first 200)"
+    result = json.dumps(rows, default=str)
+    if res.get("truncated"):
+        result += "\n... (showing first 200 rows)"
     return result
 
 
@@ -639,6 +725,359 @@ def _exec_list_extensions(registry: ExtensionRegistry, db: Any | None) -> str:
     }, default=str)
 
 
+TORC_MANAGER: Any | None = None
+APP_STATE: Any | None = None
+
+
+def _exec_list_available_plugins(
+    args: dict,
+    duckdb_engine: DuckDBEngine,
+    registry: ExtensionRegistry,
+) -> str:
+    from types import SimpleNamespace
+    from lib.plugins import list_available_plugins
+
+    state = APP_STATE or SimpleNamespace(
+        extension_registry=registry,
+        duckdb_engine=duckdb_engine,
+        torc_manager=TORC_MANAGER,
+    )
+    kind = (args.get("kind") or "").strip() or None
+    return json.dumps({"plugins": list_available_plugins(state, kind=kind)}, default=str)
+
+
+def _exec_install_plugin(
+    args: dict,
+    duckdb_engine: DuckDBEngine,
+    registry: ExtensionRegistry,
+) -> str:
+    from types import SimpleNamespace
+    from lib.plugins import install_plugin
+
+    state = APP_STATE or SimpleNamespace(
+        extension_registry=registry,
+        duckdb_engine=duckdb_engine,
+        torc_manager=TORC_MANAGER,
+    )
+    try:
+        res = install_plugin(
+            state,
+            args["plugin"],
+            version=(args.get("version") or "latest"),
+            archive_path=args.get("archive_path") or None,
+        )
+        return json.dumps(res, default=str)
+    except Exception as e:
+        return json.dumps({"error": str(e)})
+
+
+def _exec_get_compute_status() -> str:
+    if TORC_MANAGER is None:
+        return json.dumps({"error": "Compute manager (Torc) is not initialized"})
+    return json.dumps(TORC_MANAGER.status(), default=str)
+
+
+def _exec_start_local_torc() -> str:
+    if TORC_MANAGER is None:
+        return json.dumps({"error": "Compute manager (Torc) is not initialized"})
+    try:
+        url = TORC_MANAGER.ensure_local_server()
+        return json.dumps({"server_url": url, "status": TORC_MANAGER.status()}, default=str)
+    except Exception as e:
+        return json.dumps({"error": str(e)})
+
+
+def _exec_stop_local_torc() -> str:
+    if TORC_MANAGER is None:
+        return json.dumps({"error": "Compute manager (Torc) is not initialized"})
+    TORC_MANAGER.stop_local_server()
+    return json.dumps(TORC_MANAGER.status(), default=str)
+
+
+def _exec_upsert_compute_target(args: dict) -> str:
+    if TORC_MANAGER is None:
+        return json.dumps({"error": "Compute manager (Torc) is not initialized"})
+    try:
+        return json.dumps(TORC_MANAGER.upsert_target(args), default=str)
+    except Exception as e:
+        return json.dumps({"error": str(e)})
+
+
+def _exec_delete_compute_target(args: dict) -> str:
+    if TORC_MANAGER is None:
+        return json.dumps({"error": "Compute manager (Torc) is not initialized"})
+    try:
+        name = (args.get("name") or "").strip()
+        TORC_MANAGER.delete_target(name)
+        return json.dumps({"deleted": name})
+    except Exception as e:
+        return json.dumps({"error": str(e)})
+
+
+def _exec_set_project_hpc_account(args: dict) -> str:
+    if TORC_MANAGER is None:
+        return json.dumps({"error": "Compute manager (Torc) is not initialized"})
+    try:
+        return json.dumps(
+            TORC_MANAGER.set_project_account(
+                (args.get("target") or "").strip(),
+                (args.get("project") or "").strip(),
+                args.get("slurm_account", ""),
+            ),
+            default=str,
+        )
+    except Exception as e:
+        return json.dumps({"error": str(e)})
+
+
+def _exec_test_compute_target(args: dict) -> str:
+    if TORC_MANAGER is None:
+        return json.dumps({"error": "Compute manager (Torc) is not initialized"})
+    try:
+        name = (args.get("name") or "local").strip()
+        return json.dumps(TORC_MANAGER.test_target(name), default=str)
+    except Exception as e:
+        return json.dumps({"error": str(e)})
+
+
+def _exec_sync_workflow_artifacts(
+    args: dict,
+    duckdb_engine: DuckDBEngine,
+    registry: ExtensionRegistry,
+) -> str:
+    from types import SimpleNamespace
+
+    if TORC_MANAGER is None:
+        return json.dumps({"error": "Compute manager (Torc) is not initialized"})
+    state = APP_STATE or SimpleNamespace(
+        extension_registry=registry,
+        duckdb_engine=duckdb_engine,
+    )
+    try:
+        return json.dumps(
+            TORC_MANAGER.sync_run_artifacts(args["run_id"], state),
+            default=str,
+        )
+    except Exception as e:
+        return json.dumps({"error": str(e)})
+
+
+def _exec_list_workflow_templates(args: dict, registry: ExtensionRegistry) -> str:
+    from dataclasses import asdict
+    from gridsight.extensions import Capability
+    from lib.compute.yaml_recipes import YAML_RECIPE_ALIASES, list_yaml_recipe_templates
+
+    ext_filter = (args.get("extension") or "").strip()
+    templates = []
+    if not ext_filter or ext_filter not in YAML_RECIPE_ALIASES:
+        for ext_name, ext in registry.items():
+            if ext_filter and ext_name != ext_filter:
+                continue
+            manifest = registry.get_manifest(ext_name)
+            if not manifest or Capability.WORKFLOWS not in manifest.capabilities:
+                continue
+            for tmpl in ext.list_workflow_templates():
+                templates.append({
+                    "extension": ext_name,
+                    "extension_display_name": manifest.display_name,
+                    **asdict(tmpl),
+                })
+    if (not ext_filter or ext_filter in YAML_RECIPE_ALIASES) and TORC_MANAGER is not None:
+        templates.extend(list_yaml_recipe_templates(TORC_MANAGER.data_dir))
+    return json.dumps({"templates": templates}, default=str)
+
+
+def _exec_submit_workflow(
+    args: dict,
+    duckdb_engine: DuckDBEngine,
+    registry: ExtensionRegistry,
+    *,
+    chat_context: ChatContext | None = None,
+) -> str:
+    from types import SimpleNamespace
+
+    if TORC_MANAGER is None:
+        return json.dumps({"error": "Compute manager (Torc) is not initialized"})
+    if chat_context is not None and chat_context.max_workflow_runs is not None:
+        if chat_context.workflow_runs_submitted >= chat_context.max_workflow_runs:
+            return json.dumps({
+                "error": (
+                    f"Compute guardrail reached: max {chat_context.max_workflow_runs} "
+                    "workflow submission(s) per turn. Inspect existing runs or ask "
+                    "the user before launching additional workflows."
+                ),
+            })
+    state = APP_STATE or SimpleNamespace(
+        extension_registry=registry,
+        duckdb_engine=duckdb_engine,
+    )
+    try:
+        run = TORC_MANAGER.submit_extension_workflow(
+            app_state=state,
+            ext_name=args["extension"],
+            template_name=args["template"],
+            params=args.get("params") or {},
+            target_name=args.get("target") or "local",
+        )
+        if chat_context is not None:
+            chat_context.workflow_runs_submitted += 1
+        return json.dumps(run, default=str)
+    except Exception as e:
+        return json.dumps({"error": str(e)})
+
+
+def _exec_list_workflow_runs(args: dict) -> str:
+    if TORC_MANAGER is None:
+        return json.dumps({"error": "Compute manager (Torc) is not initialized"})
+    limit = int(args.get("limit") or 20)
+    return json.dumps({"runs": TORC_MANAGER.list_runs(limit=limit)}, default=str)
+
+
+def _exec_get_workflow_run(args: dict) -> str:
+    if TORC_MANAGER is None:
+        return json.dumps({"error": "Compute manager (Torc) is not initialized"})
+    try:
+        return json.dumps(TORC_MANAGER.get_run(args["run_id"]), default=str)
+    except Exception as e:
+        return json.dumps({"error": str(e)})
+
+
+def _exec_wait_for_workflow_run(args: dict) -> str:
+    if TORC_MANAGER is None:
+        return json.dumps({"error": "Compute manager (Torc) is not initialized"})
+    try:
+        timeout = float(args.get("timeout_seconds") or 300.0)
+        return json.dumps(
+            TORC_MANAGER.wait_for_run(args["run_id"], timeout_seconds=timeout),
+            default=str,
+        )
+    except Exception as e:
+        return json.dumps({"error": str(e)})
+
+
+def _exec_retry_workflow_run(
+    args: dict,
+    duckdb_engine: DuckDBEngine,
+    registry: ExtensionRegistry,
+) -> str:
+    from types import SimpleNamespace
+
+    if TORC_MANAGER is None:
+        return json.dumps({"error": "Compute manager (Torc) is not initialized"})
+    state = APP_STATE or SimpleNamespace(
+        extension_registry=registry,
+        duckdb_engine=duckdb_engine,
+    )
+    try:
+        return json.dumps(TORC_MANAGER.retry_failed(args["run_id"], state), default=str)
+    except Exception as e:
+        return json.dumps({"error": str(e)})
+
+
+def _exec_cancel_workflow_run(args: dict) -> str:
+    if TORC_MANAGER is None:
+        return json.dumps({"error": "Compute manager (Torc) is not initialized"})
+    try:
+        return json.dumps(TORC_MANAGER.cancel_run(args["run_id"]), default=str)
+    except Exception as e:
+        return json.dumps({"error": str(e)})
+
+
+def _exec_list_extension_tools(args: dict, registry: ExtensionRegistry) -> str:
+    from dataclasses import asdict
+    from gridsight.extensions import Capability
+
+    ext_filter = (args.get("extension") or "").strip()
+    tools = []
+    for ext_name, ext in registry.items():
+        if ext_filter and ext_name != ext_filter:
+            continue
+        manifest = registry.get_manifest(ext_name)
+        if not manifest or Capability.TOOLS not in manifest.capabilities:
+            continue
+        for spec in ext.list_tools():
+            tools.append({
+                "extension": ext_name,
+                "extension_display_name": manifest.display_name,
+                **asdict(spec),
+            })
+    return json.dumps({"tools": tools}, default=str)
+
+
+def _exec_call_extension_tool(args: dict, registry: ExtensionRegistry) -> str:
+    import time
+    from gridsight.extensions import Capability
+
+    ext_name = args["extension"]
+    tool_name = args["tool"]
+    ext = registry.get(ext_name)
+    if ext is None:
+        return json.dumps({"error": f"Extension '{ext_name}' not found"})
+    manifest = registry.get_manifest(ext_name)
+    if not manifest or Capability.TOOLS not in manifest.capabilities:
+        return json.dumps({"error": f"Extension '{ext_name}' does not declare Capability.TOOLS"})
+    t0 = time.perf_counter()
+    try:
+        result = ext.call_tool(tool_name, args.get("arguments") or {})
+        out = json.dumps({"extension": ext_name, "tool": tool_name, "result": result}, default=str)
+        UNIFIED_TOOLS.telemetry.record(
+            tool=f"ext__{ext_name}__{tool_name}",
+            surface="chat",
+            extension=ext_name,
+            duration_ms=(time.perf_counter() - t0) * 1000.0,
+            ok=True,
+            response_bytes=len(out.encode("utf-8")),
+        )
+        return out
+    except Exception as e:
+        out = json.dumps({"error": str(e)})
+        UNIFIED_TOOLS.telemetry.record(
+            tool=f"ext__{ext_name}__{tool_name}",
+            surface="chat",
+            extension=ext_name,
+            duration_ms=(time.perf_counter() - t0) * 1000.0,
+            ok=False,
+            error_kind=type(e).__name__,
+            response_bytes=len(out.encode("utf-8")),
+        )
+        return out
+
+
+def _exec_refresh_extension(
+    args: dict,
+    duckdb_engine: DuckDBEngine,
+    registry: ExtensionRegistry,
+) -> str:
+    """Reload one (or all) extensions' backing data and hot-reload UIs."""
+    from types import SimpleNamespace
+    from routes.extensions import refresh_extension_runtime
+
+    name = (args.get("extension") or "").strip()
+    state = SimpleNamespace(
+        extension_registry=registry,
+        duckdb_engine=duckdb_engine,
+    )
+    if name:
+        try:
+            summary = refresh_extension_runtime(state, name)
+        except KeyError:
+            return json.dumps({"error": f"Extension '{name}' not found"})
+        except Exception as e:
+            return json.dumps({"error": f"Refresh failed for '{name}': {e}"})
+        _inject_bus("mcp", {"type": "extensions-changed", "extension": name, "reason": "refresh"})
+        return json.dumps(summary, default=str)
+
+    refreshed = []
+    errors = {}
+    for ext_name, _ext in registry.items():
+        try:
+            refreshed.append(refresh_extension_runtime(state, ext_name))
+        except Exception as e:
+            errors[ext_name] = str(e)
+    _inject_bus("mcp", {"type": "extensions-changed", "extension": "*", "reason": "refresh"})
+    return json.dumps({"refreshed": refreshed, "errors": errors}, default=str)
+
+
 def _exec_set_extension_state(args: dict, registry: ExtensionRegistry, db: Any | None) -> str:
     """Enable or disable an extension for the current user."""
     if not db:
@@ -659,7 +1098,7 @@ def _exec_set_extension_state(args: dict, registry: ExtensionRegistry, db: Any |
     session = db.get_session()
     try:
         # Same helper the HTTP route uses, so tool and UI agree on whose prefs.
-        from routes.extensions import _get_or_create_default_user
+        from db import get_or_create_default_user as _get_or_create_default_user
 
         user_id = _get_or_create_default_user(session)
         pref = session.query(UserExtensionPref).filter(
@@ -1974,7 +2413,7 @@ def _exec_set_style_preference(args: dict, db: Any | None) -> str:
     import json as _json
     from datetime import datetime, timezone
 
-    from routes.extensions import _get_or_create_default_user
+    from db import get_or_create_default_user as _get_or_create_default_user
     from models.orm import UserPreference
 
     update = {}
@@ -2019,14 +2458,93 @@ def _exec_set_style_preference(args: dict, db: Any | None) -> str:
         session.close()
 
 
-def _exec_save_memory(args: dict, db: Any | None) -> str:
-    """Save a reusable artifact to AI memory."""
-    if not db:
-        return json.dumps({"error": "Database not available"})
+def _resolve_project_scope(args: dict, chat_context: ChatContext | None = None) -> str | None:
+    proj = (args.get("project") or "").strip() if isinstance(args.get("project"), str) else ""
+    if proj:
+        return proj
+    if chat_context and chat_context.active_project:
+        return chat_context.active_project.strip() or None
+    return None
 
-    from datetime import datetime, timezone
-    from models.orm import AIMemory
 
+def _exec_get_project_context(args: dict, chat_context: ChatContext | None = None) -> str:
+    from lib.project_context import PROJECT_CONTEXT_MANAGER
+
+    proj = _resolve_project_scope(args, chat_context)
+    if not proj:
+        return json.dumps({"error": "project is required (no active_project set)"})
+    try:
+        return json.dumps(
+            PROJECT_CONTEXT_MANAGER.get_project_context(
+                proj, include_memory=bool(args.get("include_memory", True))
+            ),
+            default=str,
+        )
+    except Exception as e:
+        return json.dumps({"error": str(e)})
+
+
+def _exec_read_project_context_file(args: dict, chat_context: ChatContext | None = None) -> str:
+    from lib.project_context import PROJECT_CONTEXT_MANAGER
+
+    proj = _resolve_project_scope(args, chat_context)
+    if not proj:
+        return json.dumps({"error": "project is required"})
+    try:
+        return json.dumps(
+            PROJECT_CONTEXT_MANAGER.read_context_file(
+                proj,
+                args.get("category", "brief"),
+                args.get("filename", "PROJECT.md"),
+            ),
+            default=str,
+        )
+    except Exception as e:
+        return json.dumps({"error": str(e)})
+
+
+def _exec_write_project_context_file(args: dict, chat_context: ChatContext | None = None) -> str:
+    from lib.project_context import PROJECT_CONTEXT_MANAGER
+
+    proj = _resolve_project_scope(args, chat_context)
+    if not proj:
+        return json.dumps({"error": "project is required"})
+    try:
+        return json.dumps(
+            PROJECT_CONTEXT_MANAGER.write_context_file(
+                proj,
+                args.get("category", "brief"),
+                args.get("filename", "PROJECT.md"),
+                args.get("content", ""),
+            ),
+            default=str,
+        )
+    except Exception as e:
+        return json.dumps({"error": str(e)})
+
+
+def _exec_link_project_workspace(args: dict) -> str:
+    from lib.project_context import PROJECT_CONTEXT_MANAGER
+
+    proj = args.get("project")
+    path = args.get("path")
+    if not proj or not path:
+        return json.dumps({"error": "project and path are required"})
+    try:
+        return json.dumps(
+            PROJECT_CONTEXT_MANAGER.link_project_workspace(proj, path),
+            default=str,
+        )
+    except Exception as e:
+        return json.dumps({"error": str(e)})
+
+
+def _exec_save_memory(
+    args: dict,
+    db: Any | None,
+    chat_context: ChatContext | None = None,
+) -> str:
+    """Save a reusable artifact to AI memory (project-partitioned when project is set)."""
     name = args.get("name", "")
     description = args.get("description", "")
     memory_type = args.get("memory_type", "insight")
@@ -2035,6 +2553,31 @@ def _exec_save_memory(args: dict, db: Any | None) -> str:
 
     if not name:
         return json.dumps({"error": "name is required"})
+
+    project = _resolve_project_scope(args, chat_context)
+    if project:
+        from lib.project_context import PROJECT_CONTEXT_MANAGER
+
+        try:
+            return json.dumps(
+                PROJECT_CONTEXT_MANAGER.save_project_memory(
+                    project,
+                    name=name,
+                    description=description,
+                    memory_type=memory_type,
+                    content=content,
+                    tags=tags,
+                ),
+                default=str,
+            )
+        except Exception as e:
+            return json.dumps({"error": str(e)})
+
+    if not db:
+        return json.dumps({"error": "Database not available"})
+
+    from datetime import datetime, timezone
+    from models.orm import AIMemory
 
     session = db.get_session()
     try:
@@ -2064,16 +2607,37 @@ def _exec_save_memory(args: dict, db: Any | None) -> str:
         session.close()
 
 
-def _exec_search_memory(args: dict, db: Any | None) -> str:
-    """Search AI memory for previously saved artifacts."""
+def _exec_search_memory(
+    args: dict,
+    db: Any | None,
+    chat_context: ChatContext | None = None,
+) -> str:
+    """Search AI memory (strictly isolated to project when project is set)."""
+    query = args.get("query", "")
+    memory_type = args.get("memory_type")
+    limit = min(args.get("limit", 10), 50)
+
+    project = _resolve_project_scope(args, chat_context)
+    if project:
+        from lib.project_context import PROJECT_CONTEXT_MANAGER
+
+        try:
+            return json.dumps(
+                PROJECT_CONTEXT_MANAGER.search_project_memory(
+                    project,
+                    query=query,
+                    memory_type=memory_type,
+                    limit=limit,
+                ),
+                default=str,
+            )
+        except Exception as e:
+            return json.dumps({"error": str(e)})
+
     if not db:
         return json.dumps({"error": "Database not available"})
 
     from models.orm import AIMemory
-
-    query = args.get("query", "")
-    memory_type = args.get("memory_type")
-    limit = min(args.get("limit", 10), 50)
 
     session = db.get_session()
     try:
@@ -2577,6 +3141,13 @@ def _exec_pan_map(args: dict) -> str:
     except (TypeError, ValueError):
         zoom = 5.0
 
+    tile_id = args.get("tile_id")
+    if tile_id:
+        _inject_bus("mcp", build_tile_pan_payload(str(tile_id), latitude, longitude, zoom))
+        return json.dumps({
+            "message": f"Panned tile '{tile_id}' to ({latitude:.4f}, {longitude:.4f}) at zoom {zoom}.",
+        })
+
     _inject_bus("viewport", {
         "latitude": latitude,
         "longitude": longitude,
@@ -2635,7 +3206,11 @@ def _exec_set_basemap_detail(args: dict) -> str:
             "categories": BASEMAP_FEATURE_CATEGORIES,
         })
 
-    _inject_bus("mcp", {"type": "set-basemap-detail", "hidden": sorted(hidden_set)})
+    tile_id = args.get("tile_id")
+    if tile_id:
+        _inject_bus("mcp", build_tile_basemap_payload(str(tile_id), hidden_features=sorted(hidden_set)))
+    else:
+        _inject_bus("mcp", {"type": "set-basemap-detail", "hidden": sorted(hidden_set)})
     shown = sorted(known - hidden_set)
     return json.dumps({
         "message": (
@@ -2649,16 +3224,26 @@ def _exec_set_basemap_detail(args: dict) -> str:
 
 
 def _exec_set_basemap(args: dict) -> str:
-    """Switch the map's base layer (and synced displays). Payload mirrors the
-    MCP set_basemap tool so both surfaces drive the same frontend handler."""
-    basemap = str(args.get("basemap") or "").strip()
-    if basemap not in _BASEMAP_IDS:
+    """Switch the map's base layer (or a Compare tile via tile_id) and optional hidden features."""
+    raw_basemap = args.get("basemap")
+    basemap = str(raw_basemap).strip() if raw_basemap else None
+    hidden_features = args.get("hidden_features")
+    if basemap is not None and basemap not in _BASEMAP_IDS:
         return json.dumps({
             "error": f"Unknown basemap '{basemap}'.",
             "valid_basemaps": list(_BASEMAP_IDS),
         })
-    _inject_bus("mcp", {"type": "set-basemap", "basemap": basemap})
-    return json.dumps({"message": f"Switched the base map to '{basemap}'."})
+    tile_id = args.get("tile_id")
+    if tile_id:
+        _inject_bus("mcp", build_tile_basemap_payload(str(tile_id), basemap, hidden_features))
+        return json.dumps({"message": f"Updated basemap settings on tile '{tile_id}'."})
+    payload: dict[str, Any] = {"type": "set-basemap"}
+    if basemap is not None:
+        payload["basemap"] = basemap
+    if hidden_features is not None:
+        payload["hiddenFeatures"] = normalize_basemap_features(hidden_features)
+    _inject_bus("mcp", payload)
+    return json.dumps({"message": f"Updated base map ({basemap or 'unchanged'})."})
 
 
 def _exec_zoom_map(args: dict) -> str:

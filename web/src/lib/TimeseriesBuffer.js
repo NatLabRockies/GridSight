@@ -62,6 +62,10 @@ export class TimeseriesBuffer {
     this.dateOffsets = {};
     /** @type {number} */
     this.totalRows = 0;
+    /** @type {string|null} Optional dataset timezone (e.g. "UTC") */
+    this.timezone = null;
+    /** @type {number|null} Optional step resolution in seconds */
+    this.resolutionSeconds = null;
 
     /**
      * The latest row of entity data, updated in-place by getDataAtIndex().
@@ -118,6 +122,8 @@ export class TimeseriesBuffer {
     this.dates = info.dates ?? [];
     this.entityColumns = info.entity_columns ?? [];
     this.rowCounts = info.row_counts ?? {};
+    this.timezone = info.timezone ?? null;
+    this.resolutionSeconds = info.resolution_seconds ?? null;
 
     // Compute cumulative offsets so we can map a global index → (date, row).
     let offset = 0;
@@ -212,9 +218,24 @@ export class TimeseriesBuffer {
     const clamped = Math.max(0, Math.min(this.totalRows - 1, globalIndex));
     const { date, row } = this._globalIndexToDateRow(clamped);
     const table = this.buffer.get(date);
-    if (!table) return date;
-    const vector = table.getChild(this.timestampCol);
-    if (!vector) return date;
+    if (!table) {
+      const resSec = Number(this.resolutionSeconds) > 0 ? Number(this.resolutionSeconds) : 3600;
+      const totalSec = row * resSec;
+      const hh = String(Math.floor(totalSec / 3600) % 24).padStart(2, "0");
+      const mm = String(Math.floor((totalSec % 3600) / 60)).padStart(2, "0");
+      return `${date} ${hh}:${mm}`;
+    }
+    const vector =
+      table.getChild(this.timestampCol) ||
+      table.getChild("datetime") ||
+      table.getChild("timestamp");
+    if (!vector) {
+      const resSec = Number(this.resolutionSeconds) > 0 ? Number(this.resolutionSeconds) : 3600;
+      const totalSec = row * resSec;
+      const hh = String(Math.floor(totalSec / 3600) % 24).padStart(2, "0");
+      const mm = String(Math.floor((totalSec % 3600) / 60)).padStart(2, "0");
+      return `${date} ${hh}:${mm}`;
+    }
     const val = vector.get(row);
     if (val == null) return date;
     // Arrow may return a Date object or a bigint (timestamp nanos); coerce to ISO string.

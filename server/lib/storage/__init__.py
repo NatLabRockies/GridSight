@@ -18,9 +18,20 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 
 from .base import BaseStorageHandler
+
+
+async def stream_and_hash(file, chunk_size: int = 1024 * 1024) -> tuple[str, bytes]:
+    """Read an async UploadFile in chunks and return ``(sha256_hex, raw_bytes)``."""
+    hasher = hashlib.sha256()
+    chunks: list[bytes] = []
+    while chunk := await file.read(chunk_size):
+        hasher.update(chunk)
+        chunks.append(chunk)
+    return hasher.hexdigest(), b"".join(chunks)
 
 
 def create_storage_handler() -> BaseStorageHandler:
@@ -73,4 +84,4 @@ def create_storage_handler() -> BaseStorageHandler:
     )
 
 
-__all__ = ["BaseStorageHandler", "create_storage_handler"]
+__all__ = ["BaseStorageHandler", "create_storage_handler", "stream_and_hash"]

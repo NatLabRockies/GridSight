@@ -5,21 +5,17 @@ import {
   loadHiddenCategories, saveHiddenCategories,
 } from '../lib/basemaps.js';
 import { sortForDrawing } from '../lib/drawOrder.js';
-import { useApplyDeckLayers } from '../lib/useApplyDeckLayers.js';
 import "./app.css";
-import MapView, { useControl, AttributionControl } from "react-map-gl/maplibre";
+import MapView, { AttributionControl } from "react-map-gl/maplibre";
 import { reportError } from '../lib/errorReporter.js';
-import { MapboxOverlay as DeckOverlay } from "@deck.gl/mapbox";
-// _StatsWidget is the FPS / GPU-stats HUD. Underscore prefix is the
-// deck.gl convention for "experimental but stable" — they ship the
-// CSS and API together; we just gate it behind a Settings toggle.
-import { _StatsWidget as StatsWidget } from "@deck.gl/widgets";
-import "@deck.gl/widgets/stylesheet.css";
+import DeckGLOverlay from "./map/DeckGLOverlay.jsx";
 import {
   styled,
   useTheme,
 } from "@mui/material/styles";
 import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
+import Paper from "@mui/material/Paper";
 import Typography from "@mui/material/Typography";
 import Drawer from "@mui/material/Drawer";
 import List from "@mui/material/List";
@@ -52,6 +48,7 @@ import ViewportDebugHUD from "./shell/ViewportDebugHUD.jsx";
 import SidebarHeader from "./shell/sidebar/SidebarHeader.jsx";
 import ExtensionsSection from "./shell/sidebar/ExtensionsSection.jsx";
 import SidebarToolsList from "./shell/sidebar/SidebarToolsList.jsx";
+import WeatherControlsPanel from "./panels/WeatherControlsPanel.jsx";
 import LegacyLegend from "./shell/LegacyLegend.jsx";
 import FloatingActionButtons from "./shell/FloatingActionButtons.jsx";
 
@@ -75,9 +72,31 @@ import {
   createStory,
   addStoryStep,
   invalidateCachePrefix,
+  queryExtension,
 } from "../lib/loaders.js";
-import { captureViewState, applyViewState } from "../lib/viewState.js";
+import {
+  captureViewState,
+  applyViewState,
+  DEFAULT_CHART_BOARD,
+  normalizeChartBoardConfig,
+} from "../lib/viewState.js";
+import {
+  DEFAULT_WEATHER_STATE,
+  WEATHER_PRESETS,
+  normalizeWeatherConfig,
+  buildStormTimestamps,
+  getNexradRegionBbox,
+  getNexradFrameSize,
+  getCachedNexradBitmap,
+  loadNexradFrameBitmap,
+  buildFastNexradBitmapLayer,
+  buildWeatherChoroplethLayer,
+  buildWeatherWindLayer,
+} from "../lib/weatherLayers.js";
+import { decodeCompareSlotParam, normalizeTileConfig } from "../lib/compareStyling.js";
+import { buildTileTreePreset, splitLeaf } from "../lib/compareTiling.js";
 import { TimeseriesBuffer } from "../lib/TimeseriesBuffer.js";
+import { formatClockTimestamp } from "../lib/clockTimezone.js";
 import useChartDAG from "../lib/useChartDAG.js";
 import { useCategoryColors } from "../lib/categoryColors.jsx";
 import bus, { openSyncedTab } from "../lib/stateBus.js";
@@ -89,8 +108,14 @@ import useForceDpr1 from "../hooks/useForceDpr1.js";
 import useMaxCanvasSize from "../hooks/useMaxCanvasSize.js";
 import useWorkerPrecompute from "../hooks/useWorkerPrecompute.js";
 import useGpuTimeseries from "../hooks/useGpuTimeseries.js";
+import useMcpCommandRouter from "../hooks/useMcpCommandRouter.js";
 import { useDisplayScale } from "../lib/DisplayScaleContext.jsx";
 import { applyVerticalFillMinZoom, applyRenderPixelRatio } from "../lib/mapCamera.js";
+import {
+  allowsHoverTooltip,
+  allowsClickTooltip,
+  resolveLayerTooltipMode,
+} from "../lib/tooltipMode.js";
 import { logViewport } from "../lib/viewportDebug.js";
 import useExtensionsCatalog from "../hooks/useExtensionsCatalog.js";
 import { useActiveStoryPrompts } from "../hooks/useActiveStoryPrompts.js";
@@ -109,6 +134,9 @@ const EntityInteractionManager = lazy(() => import("./interaction/EntityInteract
 const ScenarioChartsPanel = lazy(() => import("./charts/ScenarioChartsPanel.jsx"));
 const AiChartPanel = lazy(() => import("./charts/AiChartPanel.jsx"));
 const BuiltinTimeseriesPanel = lazy(() => import("./charts/BuiltinTimeseriesPanel.jsx"));
+const ExtensionPanelHost = lazy(() => import("./controllers/ExtensionPanelHost.jsx"));
+const CompareWorkspace = lazy(() => import("./compare/CompareWorkspace.jsx"));
+const ChartBoardWorkspace = lazy(() => import("./charts/ChartBoardWorkspace.jsx"));
 import ChartTrayContainer from './shell/ChartTrayContainer.jsx';
 import ChartsMenu from './shell/ChartsMenu.jsx';
 import ChartDocks from './shell/ChartDocks.jsx';
@@ -159,32 +187,6 @@ function handleDeckError(error, layer) {
   return true;
 }
 
-function DeckGLOverlay({ showStats, ...props }) {
-  // The StatsWidget instance is created once and reused — instantiating
-  // it inside setProps on every render leaks WebGL contexts. We swap
-  // `widgets: []` ↔ `widgets: [statsWidget]` to toggle visibility,
-  // which lets deck.gl re-attach/detach the HUD without rebuilding it.
-  // Re-create on each enable so the widget always opens expanded —
-  // StatsWidget exposes no imperative expand() API, so we let the next
-  // toggle build a fresh instance with initialExpanded: true. The ref
-  // is cleared on disable to release the prior instance.
-  const statsRef = useRef(null);
-  if (showStats && !statsRef.current) {
-    statsRef.current = new StatsWidget({
-      initialExpanded: true,
-      placement: 'top-right',
-    });
-  } else if (!showStats && statsRef.current) {
-    statsRef.current = null;
-  }
-  const widgets = showStats && statsRef.current ? [statsRef.current] : [];
-  const overlay = useControl(() => new DeckOverlay({ ...props, widgets }));
-  overlay.setProps({ ...props, widgets });
-  useApplyDeckLayers(overlay, props.layers);
-  if (typeof window !== 'undefined') window.__gsOverlay = overlay;
-  return null;
-}
-
 // ---------------------------------------------------------------------------
 // App
 // ---------------------------------------------------------------------------
@@ -206,6 +208,33 @@ export function App() {
     const params = new URLSearchParams(window.location.search);
     return params.get('view') || 'full'; // 'full', 'chartTray', 'display'
   });
+  const [popoutCompareSpec] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    return decodeCompareSlotParam(params.get('compareSlot'));
+  });
+  const [compareOpen, setCompareOpen] = useState(false);
+  const [compareConfig, setCompareConfig] = useState(null);
+  const [compareMountKey, setCompareMountKey] = useState(0);
+  const [compareStepIndex, setCompareStepIndex] = useState(null);
+  const [compareStepRequest, setCompareStepRequest] = useState(null);
+  const [tileStylingSession, setTileStylingSession] = useState(null);
+  const appliedTileStyleRef = useRef(null);
+  const compareOpenRef = useRef(false);
+  compareOpenRef.current = compareOpen;
+  const compareConfigRef = useRef(null);
+  compareConfigRef.current = compareConfig;
+  const [weatherState, setWeatherState] = useState(() => ({ ...DEFAULT_WEATHER_STATE }));
+  const weatherStateRef = useRef(weatherState);
+  weatherStateRef.current = weatherState;
+  const [chartBoardState, setChartBoardState] = useState(() => ({ ...DEFAULT_CHART_BOARD, widgets: [] }));
+  const chartBoardStateRef = useRef(chartBoardState);
+  chartBoardStateRef.current = chartBoardState;
+  const [weatherFrame, setWeatherFrame] = useState({ features: [], wind_vectors: [], timestamps: [], timestamp_utc: '' });
+  const [nexradFrame, setNexradFrame] = useState({ image: null, bounds: null, ts: '' });
+  const [weatherCaches, setWeatherCaches] = useState([]);
+  const [nexradCachedTiles, setNexradCachedTiles] = useState(0);
+  const [weatherLoading, setWeatherLoading] = useState(false);
+  const [windPhase, setWindPhase] = useState(0);
   const isDisplay = windowRole === 'display' || viewMode === 'display';
   const isController = windowRole === 'controller';
 
@@ -222,7 +251,7 @@ export function App() {
 
   const handleDrawerToggle = () => {
     if (ui.state.sidebarMode === 'full') {
-      layout.setListItemOpen({ layers: false, data: false, inputControls: false, animation: false, display: false, extensions: false, agentIntegration: false, developer: false });
+      layout.setListItemOpen({ layers: false, data: false, inputControls: false, animation: false, display: false, extensions: false, compute: false, agentIntegration: false, developer: false });
       ui.collapseDrawer();
     } else {
       ui.setSidebarMode('full');
@@ -253,6 +282,7 @@ export function App() {
     openScenarioChart: hookOpenScenarioChart,
     openEntityChart,
     openBuiltinTimeseries,
+    openCompareEntityChart,
     openPanel,
     closeFrame: closeScenarioChart,
     setAnchor: setScenarioChartAnchor,
@@ -338,6 +368,10 @@ export function App() {
     }
   };
   const candidateTitleFor = (entry) => {
+    if (entry.kind === 'compare-entity') {
+      const c = entry.compare || {};
+      return c.entity?.properties?.name || c.entity?.entity_id || 'Compare Entity';
+    }
     if (entry.kind === 'builtin-ts') {
       const b = entry.builtin || {};
       return `${b.label || 'Timeseries'} — ${b.entityId}`;
@@ -674,6 +708,42 @@ export function App() {
   // ── Entity interaction state (hover/click popups) ─────────────────────────
   // Shape: { layerId, entityId, feature, coordinate: {x,y,lng,lat}, trigger: 'hover'|'click', content: string[] }
   const [interactionState, setInteractionState] = useState(null);
+  const [activeExtensionPanel, setActiveExtensionPanel] = useState(null);
+
+  // Dismiss any active popup if its layer's per-layer tooltipMode no longer permits it
+  useEffect(() => {
+    if (!interactionState?.layerId) return;
+    const mode = resolveLayerTooltipMode(map.state.localStyle[interactionState.layerId]);
+    if (interactionState.trigger === "hover" && !allowsHoverTooltip(mode)) {
+      setInteractionState(null);
+    } else if (interactionState.trigger === "click" && !allowsClickTooltip(mode)) {
+      setInteractionState(null);
+    }
+  }, [interactionState, map.state.localStyle]);
+
+  const handleExtensionPanelFlyTo = useCallback((msg) => {
+    const lon = Number(msg?.longitude);
+    const lat = Number(msg?.latitude);
+    const m = mapRef.current?.getMap?.();
+    if (m && Number.isFinite(lon) && Number.isFinite(lat)) {
+      const targetZoom = Number.isFinite(Number(msg?.zoom))
+        ? Number(msg.zoom)
+        : Math.max(m.getZoom?.() ?? 14, 15.8);
+      m.flyTo({ center: [lon, lat], zoom: targetZoom, duration: 650 });
+    }
+    if (msg?.geometry || (Number.isFinite(lon) && Number.isFinite(lat))) {
+      const geom = msg.geometry || { type: "Point", coordinates: [lon, lat] };
+      const props = msg.properties || { id: msg.entityId || msg.label || "" };
+      setInteractionState({
+        layerId: msg.layerId || "extension-panel-highlight",
+        entityId: msg.entityId || props.equipment_id || props.bus_id || props.line_id || "",
+        feature: { type: "Feature", geometry: geom, properties: props },
+        coordinate: Number.isFinite(lon) && Number.isFinite(lat) ? { lng: lon, lat } : null,
+        trigger: "click",
+        content: [],
+      });
+    }
+  }, []);
 
   // Clear any active hover when playback starts — picking is disabled during
   // animation, so a stale hover tooltip would never auto-dismiss otherwise.
@@ -697,6 +767,11 @@ export function App() {
 
   function handleLayerHover(info) {
     if (!info.object) {
+      setInteractionState((prev) => (prev?.trigger === 'hover' ? null : prev));
+      return;
+    }
+    const layerTipMode = resolveLayerTooltipMode(map.state.localStyle[info.layerId]);
+    if (!allowsHoverTooltip(layerTipMode)) {
       setInteractionState((prev) => (prev?.trigger === 'hover' ? null : prev));
       return;
     }
@@ -726,6 +801,10 @@ export function App() {
   function handleLayerClick(info) {
     if (!info.object) {
       setInteractionState(null);
+      return;
+    }
+    const layerTipMode = resolveLayerTooltipMode(map.state.localStyle[info.layerId]);
+    if (!allowsClickTooltip(layerTipMode)) {
       return;
     }
     const layerId = info.layerId;
@@ -1117,6 +1196,417 @@ export function App() {
     ]);
 
   // Highlight layer: renders a bright ring around the entity referenced by interactionState
+  // Derive current timestamp label from the first active TimeseriesBuffer.
+  const currentTime = useMemo(() => {
+    if (clockState.source === "weather") {
+      const ts = clockState.timestamps?.[clockState.index] ?? "";
+      return ts ? ts.replace("T", " ").replace(/\.\d+Z?$/, "").replace("Z", "") : "";
+    }
+    const buffers = timeseriesBuffersRef.current;
+    for (const [, buf] of buffers) {
+      const ts = buf.getTimestampAtIndex(clockState.index);
+      if (ts) return ts.replace("T", " ").replace(/\.\d+Z?$/, "").replace("Z", "");
+    }
+    return (clockState.timestamps?.[clockState.index] ?? "").split(".")[0];
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [clockState.index, clockState.source, clockState.timestamps, versions.state.tsVersion]);
+
+  // Human-facing clock text converted to the viewer's native timezone (or explicit override) with TZ label.
+  const displayClockTime = useMemo(
+    () => formatClockTimestamp(currentTime, clockState.displayTimezone || "local"),
+    [currentTime, clockState.displayTimezone],
+  );
+
+  // ONE unified clock drives all extensions and weather layers.
+  // `overrideTimestampUtc` is only used as the initial anchor before the unified
+  // Timeline clock is seeded with the storm's timestamp array.
+  const effectiveWeatherTimestamp = currentTime || weatherState.overrideTimestampUtc || '';
+  const effectiveWeatherHour = effectiveWeatherTimestamp ? effectiveWeatherTimestamp.slice(0, 13) : '';
+  const lastSyncedWeatherTimelineRef = useRef('');
+
+  // Load storm timestamps into GridSight's ONE main Timeline clock unless an
+  // active PCM / distribution scenario already overlaps the storm's date range.
+  const syncStormToMainClock = useCallback((rawTimestamps, stepMins, focusTs = '', force = false) => {
+    if (!Array.isArray(rawTimestamps) || rawTimestamps.length < 2) return;
+    const stormStart = rawTimestamps[0];
+    const stormEnd = rawTimestamps[rawTimestamps.length - 1];
+    const stormStartMs = Date.parse(stormStart);
+    const stormEndMs = Date.parse(stormEnd);
+    if (!Number.isFinite(stormStartMs) || !Number.isFinite(stormEndMs)) return;
+
+    // Check if an active scenario TimeseriesBuffer already overlaps this storm
+    if (!force) {
+      const buffers = timeseriesBuffersRef.current;
+      for (const [, buf] of buffers) {
+        const bStart = Date.parse(buf.getTimestampAtIndex(0) || '');
+        const bEnd = Date.parse(buf.getTimestampAtIndex(Math.max(0, (buf.length || 1) - 1)) || '');
+        if (Number.isFinite(bStart) && Number.isFinite(bEnd) && bStart <= stormEndMs && bEnd >= stormStartMs) {
+          // Scenario timeline already covers this storm — stay unified on scenario clock!
+          return;
+        }
+      }
+    }
+
+    const step = Number(stepMins || 60);
+    const expanded = step < 60
+      ? buildStormTimestamps(stormStart, stormEnd, step)
+      : rawTimestamps;
+    if (!expanded.length) return;
+
+    const targetMs = Date.parse(focusTs || effectiveWeatherTimestamp || expanded[0]);
+    let focusIdx = 0;
+    if (Number.isFinite(targetMs)) {
+      let bestDiff = Infinity;
+      for (let i = 0; i < expanded.length; i += 1) {
+        const diff = Math.abs(Date.parse(expanded[i]) - targetMs);
+        if (diff < bestDiff) {
+          bestDiff = diff;
+          focusIdx = i;
+        }
+      }
+    }
+
+    updateClockState((prev) => ({
+      ...prev,
+      source: 'weather',
+      timestamps: expanded,
+      startDate: expanded[0],
+      endDate: expanded[expanded.length - 1],
+      min_index: 0,
+      max_index: expanded.length - 1,
+      start_index: 0,
+      end_index: expanded.length - 1,
+      index: focusIdx,
+      showClock: true,
+    }));
+  }, [updateClockState, effectiveWeatherTimestamp]);
+
+  // Fetch cached weather regions & NEXRAD tile count when the Weather & Storm panel opens.
+  useEffect(() => {
+    if (!weatherState.panelOpen) return undefined;
+    let alive = true;
+    const refreshCacheMeta = () => {
+      queryExtension('weather', 'list_caches', {})
+        .then((res) => {
+          if (!alive || !res) return;
+          if (Array.isArray(res.caches)) setWeatherCaches(res.caches);
+          if (Number.isFinite(Number(res.nexrad_cached_tiles))) {
+            setNexradCachedTiles(Number(res.nexrad_cached_tiles));
+          }
+        })
+        .catch(() => {});
+    };
+    refreshCacheMeta();
+    const timer = weatherState.radarEnabled ? setInterval(refreshCacheMeta, 5000) : null;
+    return () => {
+      alive = false;
+      if (timer) clearInterval(timer);
+    };
+  }, [weatherState.panelOpen, weatherState.radarEnabled, weatherState.weatherRegion]);
+
+  // Fetch weather mesh / wind frame whenever an active weather layer needs it.
+  useEffect(() => {
+    const needsFrame = (weatherState.choroplethEnabled || weatherState.windStreamlinesEnabled)
+      && !!weatherState.weatherRegion;
+    if (!needsFrame) return undefined;
+    let alive = true;
+    setWeatherLoading(true);
+    queryExtension('weather', 'frame', {
+      region: weatherState.weatherRegion,
+      timestamp_utc: effectiveWeatherTimestamp || undefined,
+      variable: weatherState.weatherVariable,
+      cumulative_window_start: weatherState.cumulativeWindowStart || undefined,
+    })
+      .then((res) => {
+        if (!alive || !res) return;
+        const tsList = Array.isArray(res.timestamps) ? res.timestamps : [];
+        setWeatherFrame({
+          features: Array.isArray(res.features) ? res.features : [],
+          wind_vectors: Array.isArray(res.wind_vectors) ? res.wind_vectors : [],
+          timestamps: tsList,
+          timestamp_utc: res.timestamp_utc || '',
+        });
+        const syncSig = `${weatherState.weatherRegion}:${weatherState.stepMinutes || 5}:${tsList.length}`;
+        const clockEmpty = (clockState.timestamps?.length ?? 0) < 2 || !clockState.startDate || !clockState.endDate;
+        if (tsList.length > 1 && (lastSyncedWeatherTimelineRef.current !== syncSig || clockEmpty)) {
+          lastSyncedWeatherTimelineRef.current = syncSig;
+          syncStormToMainClock(
+            tsList,
+            weatherState.stepMinutes || 5,
+            weatherState.overrideTimestampUtc || res.timestamp_utc || '',
+          );
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (alive) setWeatherLoading(false);
+      });
+    return () => { alive = false; };
+  }, [
+    weatherState.choroplethEnabled,
+    weatherState.windStreamlinesEnabled,
+    weatherState.weatherRegion,
+    weatherState.weatherVariable,
+    weatherState.cumulativeWindowStart,
+    weatherState.stepMinutes,
+    effectiveWeatherHour,
+  ]);
+
+  // Ensure the unified Timeline always has valid Window Start / End whenever
+  // any weather layer (including radar-only) is enabled and the clock is empty.
+  useEffect(() => {
+    const anyWeatherOn = weatherState.radarEnabled || weatherState.choroplethEnabled || weatherState.windStreamlinesEnabled;
+    if (!anyWeatherOn) return;
+    const clockEmpty = (clockState.timestamps?.length ?? 0) < 2 || !clockState.startDate || !clockState.endDate;
+    if (!clockEmpty) return;
+
+    if (weatherFrame.timestamps?.length > 1) {
+      syncStormToMainClock(
+        weatherFrame.timestamps,
+        weatherState.stepMinutes || 5,
+        weatherState.overrideTimestampUtc || weatherFrame.timestamp_utc || '',
+        true,
+      );
+      return;
+    }
+
+    const preset = WEATHER_PRESETS.find(
+      (p) => p.id === weatherState.activePreset || p.region === weatherState.weatherRegion
+    );
+    if (preset?.startDate && preset?.endDate) {
+      syncStormToMainClock(
+        [`${preset.startDate}T00:00:00Z`, `${preset.endDate}T23:00:00Z`],
+        weatherState.stepMinutes || 5,
+        weatherState.overrideTimestampUtc || preset.defaultTimestampUtc || '',
+        true,
+      );
+      return;
+    }
+
+    // Fallback: 24-hour window around overrideTimestampUtc (or Winter Storm Uri peak)
+    const anchor = weatherState.overrideTimestampUtc || '2021-02-15T12:00:00Z';
+    const anchorMs = Date.parse(anchor);
+    if (Number.isFinite(anchorMs)) {
+      const startIso = new Date(anchorMs - 12 * 3600 * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+      const endIso = new Date(anchorMs + 12 * 3600 * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+      syncStormToMainClock([startIso, endIso], weatherState.stepMinutes || 5, anchor, true);
+    }
+  }, [
+    weatherState.radarEnabled,
+    weatherState.choroplethEnabled,
+    weatherState.windStreamlinesEnabled,
+    weatherState.activePreset,
+    weatherState.weatherRegion,
+    weatherState.stepMinutes,
+    weatherState.overrideTimestampUtc,
+    weatherFrame.timestamps,
+    weatherFrame.timestamp_utc,
+    clockState.timestamps?.length,
+    clockState.startDate,
+    clockState.endDate,
+    syncStormToMainClock,
+  ]);
+
+  // Animate wind streamlines only when explicitly enabled.
+  useEffect(() => {
+    if (!weatherState.windStreamlinesEnabled || !weatherFrame.wind_vectors.length) return undefined;
+    let rafId = 0;
+    let last = performance.now();
+    const tick = (now) => {
+      const dt = (now - last) / 1000;
+      last = now;
+      setWindPhase((p) => (p + dt * 0.45) % 1);
+      rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [weatherState.windStreamlinesEnabled, weatherFrame.wind_vectors.length]);
+
+  const handleSelectWeatherPreset = useCallback(async (preset) => {
+    if (!preset) return;
+    setWeatherLoading(true);
+    try {
+      await queryExtension('weather', 'preset', { preset_id: preset.id });
+    } catch {
+      // Extension may not be running in isolated frontend mode; still apply UI state.
+    } finally {
+      setWeatherLoading(false);
+    }
+    setWeatherState((prev) => ({
+      ...prev,
+      panelOpen: true,
+      activePreset: preset.id,
+      weatherRegion: preset.region,
+      weatherVariable: preset.defaultVariable,
+      radarEnabled: !!preset.radarEnabled,
+      choroplethEnabled: !!preset.choroplethEnabled,
+      windStreamlinesEnabled: !!preset.windStreamlinesEnabled,
+      meshResolution: preset.meshResolution ?? 6,
+      cumulativeWindowStart: preset.startDate || '',
+      overrideTimestampUtc: preset.defaultTimestampUtc || '',
+    }));
+    if (preset.startDate && preset.endDate) {
+      lastSyncedWeatherTimelineRef.current = '';
+      syncStormToMainClock(
+        [`${preset.startDate}T00:00:00Z`, `${preset.endDate}T23:00:00Z`],
+        weatherStateRef.current?.stepMinutes || 5,
+        preset.defaultTimestampUtc || '',
+        true,
+      );
+    }
+    if (preset.center) {
+      const m = mapRef?.current?.getMap?.();
+      if (m) {
+        try {
+          m.flyTo({
+            center: [preset.center.longitude, preset.center.latitude],
+            zoom: preset.center.zoom,
+            duration: 900,
+          });
+        } catch {
+          setViewState((prev) => ({ ...prev, ...preset.center }));
+        }
+      } else {
+        setViewState((prev) => ({ ...prev, ...preset.center }));
+      }
+    }
+  }, []);
+
+  // High-speed double-buffered NEXRAD radar frame loader + 8-frame lookahead prefetcher.
+  // Automatically uses full CONUS (1200x640) when zoomed out or panned outside the
+  // regional preset, and crisp local detail (768x512) when zoomed in.
+  const lastPrefetchBatchRef = useRef('');
+  const [nexradViewSample, setNexradViewSample] = useState({ zoom: 5.5, longitude: -98.8, latitude: 31.4 });
+  useEffect(() => {
+    if (!weatherState.radarEnabled) return undefined;
+    const m = mapRef?.current?.getMap?.();
+    if (!m) return undefined;
+    const syncView = () => {
+      try {
+        const z = m.getZoom();
+        const c = m.getCenter();
+        setNexradViewSample((prev) => {
+          const prevConus = prev.zoom < 6.2;
+          const nextConus = z < 6.2;
+          if (
+            prevConus === nextConus
+            && Math.abs(prev.longitude - c.lng) < 2.0
+            && Math.abs(prev.latitude - c.lat) < 2.0
+          ) {
+            return prev;
+          }
+          return { zoom: z, longitude: c.lng, latitude: c.lat };
+        });
+      } catch { /* ignore */ }
+    };
+    syncView();
+    m.on('moveend', syncView);
+    return () => {
+      try { m.off('moveend', syncView); } catch { /* ignore */ }
+    };
+  }, [weatherState.radarEnabled]);
+
+  const nexradRegionBbox = useMemo(
+    () => getNexradRegionBbox(weatherState.weatherRegion || weatherState.activePreset, nexradViewSample),
+    [weatherState.weatherRegion, weatherState.activePreset, nexradViewSample],
+  );
+  useEffect(() => {
+    if (!weatherState.radarEnabled) {
+      setNexradFrame({ image: null, bounds: null, ts: '' });
+      return undefined;
+    }
+    const ts = effectiveWeatherTimestamp || weatherFrame.timestamp_utc;
+    if (!ts) return undefined;
+    const bbox = nexradRegionBbox;
+    const { width, height } = getNexradFrameSize(bbox);
+    let alive = true;
+
+    // 1. Instant 0 ms swap if already decoded in RAM LRU cache
+    const cached = getCachedNexradBitmap(bbox, ts);
+    if (cached) {
+      setNexradFrame({ image: cached, bounds: bbox, ts });
+    } else {
+      // Double-buffered: keep displaying previous frame while fetching current frame
+      loadNexradFrameBitmap(bbox, ts, width, height).then((bmp) => {
+        if (alive && bmp) {
+          setNexradFrame({ image: bmp, bounds: bbox, ts });
+        }
+      });
+    }
+
+    // 2. Lookahead prefetch: decode next 8 frames into RAM & warm next 16 frames on disk
+    const allTs = clockState.timestamps || [];
+    const curIdx = Number(clockState.index || 0);
+    if (allTs.length > 1) {
+      const lookaheadBrowser = [];
+      const lookaheadDisk = [];
+      for (let off = 1; off <= 16; off += 1) {
+        const nextIdx = (curIdx + off) % allTs.length;
+        const nextTs = allTs[nextIdx];
+        if (!nextTs) continue;
+        lookaheadDisk.push(nextTs);
+        if (off <= 8) lookaheadBrowser.push(nextTs);
+      }
+      const batchKey = `${bbox.join(',')}|${Math.floor(curIdx / 8)}`;
+      if (lookaheadDisk.length > 0 && lastPrefetchBatchRef.current !== batchKey) {
+        lastPrefetchBatchRef.current = batchKey;
+        queryExtension('weather', 'prefetch_radar', { bbox, timestamps: lookaheadDisk, width, height }).catch(() => {});
+      }
+      for (const nextTs of lookaheadBrowser) {
+        if (!getCachedNexradBitmap(bbox, nextTs)) {
+          loadNexradFrameBitmap(bbox, nextTs, width, height);
+        }
+      }
+    }
+
+    return () => { alive = false; };
+  }, [
+    weatherState.radarEnabled,
+    nexradRegionBbox,
+    effectiveWeatherTimestamp,
+    weatherFrame.timestamp_utc,
+    clockState.index,
+    clockState.timestamps,
+  ]);
+
+  const weatherUnderlayLayers = useMemo(() => {
+    const out = [];
+    const radar = buildFastNexradBitmapLayer({
+      enabled: weatherState.radarEnabled,
+      image: nexradFrame.image,
+      bounds: nexradFrame.bounds,
+      opacity: weatherState.radarOpacity,
+    });
+    if (radar) out.push(radar);
+    const choro = buildWeatherChoroplethLayer({
+      enabled: weatherState.choroplethEnabled,
+      features: weatherFrame.features,
+      variable: weatherState.weatherVariable,
+      opacity: weatherState.choroplethOpacity,
+      extruded: weatherState.choroplethExtruded,
+    });
+    if (choro) out.push(choro);
+    return out;
+  }, [
+    weatherState.radarEnabled,
+    weatherState.radarOpacity,
+    nexradFrame.image,
+    nexradFrame.bounds,
+    weatherState.choroplethEnabled,
+    weatherState.weatherVariable,
+    weatherState.choroplethOpacity,
+    weatherState.choroplethExtruded,
+    weatherFrame.features,
+  ]);
+
+  const weatherWindLayer = useMemo(() => (
+    buildWeatherWindLayer({
+      enabled: weatherState.windStreamlinesEnabled,
+      windVectors: weatherFrame.wind_vectors,
+      phase: windPhase,
+    })
+  ), [weatherState.windStreamlinesEnabled, weatherFrame.wind_vectors, windPhase]);
+
   let highlightLayer = null;
   if (interactionState?.trigger === 'click' && interactionState.feature) {
     const feat = interactionState.feature;
@@ -1126,7 +1616,12 @@ export function App() {
     }
   }
 
-  const layers = [...genericDeckLayers, highlightLayer].filter(Boolean);
+  const layers = [
+    ...weatherUnderlayLayers,
+    ...genericDeckLayers,
+    weatherWindLayer,
+    highlightLayer,
+  ].filter(Boolean);
   // Exposed for MCP inspect_layers (what deck.gl is really asked to draw).
   if (typeof window !== 'undefined') {
     window.__gsDeckLayers = layers;
@@ -1137,17 +1632,6 @@ export function App() {
     window.__gsClockIndex = clockState.index;
   }
 
-  // Derive current timestamp label from the first active TimeseriesBuffer.
-  const currentTime = useMemo(() => {
-    const buffers = timeseriesBuffersRef.current;
-    for (const [, buf] of buffers) {
-      const ts = buf.getTimestampAtIndex(clockState.index);
-      if (ts) return ts.replace("T", " ").replace(/\.\d+Z?$/, "").replace("Z", "");
-    }
-    return (clockState.timestamps?.[clockState.index] ?? "").split(".")[0];
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [clockState.index, versions.state.tsVersion]);
-
   const { buildGroupedAiCharts, renderAiPanel, renderScenarioPanel } = useChartFrameRenderers({
     chartDAG, aiAnchorFor, setAiAnchor, handleChartAnchorToggle, map,
     gpuCapabilities, layout, scenarioState, clockState, updateClockState,
@@ -1157,6 +1641,8 @@ export function App() {
     setScenarioChartAnchor, setScenarioChartGeom, transferScenarioChart, openScenarioCharts,
     combineScenarioCharts, splitScenarioChart, candidateTitleFor,
     inputControlRefreshKey: versions.state.inputControlRefreshKey,
+    compareStepIndex,
+    onCompareScrubStep: (idx) => setCompareStepRequest({ index: idx, seq: Date.now() }),
   });
 
   // The previous scrub path here POSTed /api/datasets/rows for one row per
@@ -1212,7 +1698,7 @@ export function App() {
     const resolved = keyMap[key] ?? key;
     // Toggle: if already open, close all trays.
     if (layout.state.listItemOpen[resolved]) {
-      layout.setListItemOpen({ layers: false, data: false, inputControls: false, animation: false, display: false, extensions: false, agentIntegration: false, developer: false });
+      layout.setListItemOpen({ layers: false, data: false, inputControls: false, animation: false, display: false, extensions: false, compute: false, agentIntegration: false, developer: false });
       return;
     }
     // Always anchor trays near the top of the drawer (first list item
@@ -1226,7 +1712,7 @@ export function App() {
     } else {
       layout.setTrayTop(64);
     }
-    const next = { layers: false, data: false, inputControls: false, animation: false, display: false, extensions: false, agentIntegration: false, developer: false };
+    const next = { layers: false, data: false, inputControls: false, animation: false, display: false, extensions: false, compute: false, agentIntegration: false, developer: false };
     next[resolved] = true;
     layout.setListItemOpen(next);
   }
@@ -1361,6 +1847,7 @@ export function App() {
     return captureViewState({
       viewState: liveView,
       baseLayer: BaseLayer,
+      hiddenBasemapFeatures: hiddenBasemapCategories,
       scenarioState,
       genericLayerVisibility: map.state.visibility,
       genericLayerLocalStyle: map.state.localStyle,
@@ -1372,6 +1859,12 @@ export function App() {
       legendOpen: legendOpenRef.current,
       extensions,
       controls,
+      compare: {
+        active: compareOpenRef.current,
+        config: compareConfigRef.current,
+      },
+      weather: weatherStateRef.current,
+      chartBoard: chartBoardStateRef.current,
     });
   };
   // ── MCP control channel ───────────────────────────────────────────────────
@@ -1384,7 +1877,7 @@ export function App() {
   // the preference is stored server-side but inert until the app reloads
   // both, so an agent enabling an extension without this would change a row
   // in the database and nothing on screen.
-  const refreshExtensionsAndLayers = useCallback(async () => {
+  const refreshExtensionsAndLayers = useCallback(async ({ forceReloadData = false } = {}) => {
     try {
       const updatedExts = await fetchExtensions();
       setExtensions(updatedExts);
@@ -1401,206 +1894,38 @@ export function App() {
       const openExt = expandedExtRef.current;
       if (openExt && !stillUsable.has(openExt)) ui.setExpandedExt(null);
       const allLayers = await fetchAllLayers();
-      await bootstrapLayers(filterLayersByExtensions(allLayers, updatedExts), { replace: true });
+      await bootstrapLayers(
+        filterLayersByExtensions(allLayers, updatedExts),
+        { replace: true, forceReloadData },
+      );
     } catch (e) {
       console.warn('[App] refreshExtensionsAndLayers:', e);
     }
   }, [bootstrapLayers, filterLayersByExtensions]);
 
-  useEffect(() => {
-    return bus.subscribe('mcp', async (payload) => {
-      if (!payload) return;
-      try {
-        if (payload.type === 'apply-perspective' && payload.perspectiveId != null) {
-          handleApplyPerspective(payload.perspectiveId);
-        } else if (payload.type === 'apply-story' && payload.storyId != null) {
-          layout.setActiveStory(payload.storyId);
-        } else if (payload.type === 'set-basemap-detail' && Array.isArray(payload.hidden)) {
-          // Declarative: the payload IS the hidden set, so the assistant does
-          // not have to know the current state to reach a target one.
-          const next = new Set(payload.hidden);
-          setHiddenBasemapCategories(next);
-          saveHiddenCategories(next);
-        } else if (payload.type === 'extensions-changed') {
-          await refreshExtensionsAndLayers();
-        } else if (payload.type === 'reload-layers') {
-          // A layer was created server-side (e.g. via MCP create_point_layer).
-          // Re-fetch and merge so it appears live without a scenario reload.
-          // User layers (no extension) always pass the filter; merge mode only
-          // adds layers not already present, so stale `extensions` is harmless.
-          const all = await fetchAllLayers();
-          await bootstrapLayers(filterLayersByExtensions(all, extensions), {});
-        } else if (payload.type === 'remove-layer' && payload.layerId != null) {
-          // A layer was deleted server-side (e.g. via MCP remove_layer). Drop it
-          // from the live map state (configs, visibility, localStyle, geo, data).
-          map.removeLayer(Number(payload.layerId));
-        } else if (payload.type === 'set-layer-visibility' && payload.layerId != null) {
-          // Merge-safe single-layer visibility toggle from MCP or the chat.
-          // Uses the targeted setter (NOT the layers:visibility sync channel,
-          // which REPLACES the whole map and would hide every other layer).
-          handleAILayerVisibilityChanged(Number(payload.layerId), !!payload.visible);
-        } else if (payload.type === 'set-layer-style' && payload.layerId != null && payload.mapping) {
-          // Merge-safe single style-mapping upsert from MCP or the chat
-          // (updates or appends into the layer's style_mappings; no full-map replace).
-          handleAILayerStyleChanged(Number(payload.layerId), payload.mapping);
-        } else if (payload.type === 'set-layer-geo-mapping'
-                   && payload.layerId != null && (payload.mapping || payload.style)) {
-          // Geometry-property styling (geoMapping) and/or generic sizing knobs
-          // (units/scale/pixel clamps) from the chat's style_layer tool — merges
-          // into the layer's localStyle so an uploaded layer can be styled by a
-          // feature property (e.g. planning_stage, planned_mw) live.
-          handleAILayerGeoMappingChanged(
-            Number(payload.layerId), payload.visualProperty, payload.mapping, payload.style,
-          );
-        } else if (payload.type === 'popout-legend' && payload.layerId != null) {
-          // Auto-show the prominent interactive legend for a categorical layer
-          // (fired by MCP create_point_layer when category_column is set),
-          // mirroring the manual "pop out legend" action so the user doesn't
-          // have to open it from the layer's Mappings.
-          const all = await fetchAllLayers();
-          const lc = all.find((l) => l.id === Number(payload.layerId));
-          const gf = lc?.default_style?.geoMappings?.getFillColor;
-          if (gf?.scale_type === 'categorical') {
-            layout.setMapLegend({
-              layerId: lc.id,
-              filterProperty: gf.property,
-              label: gf.label ?? gf.property,
-              categoryColors: gf.categoryColors ?? {},
-              categories: Object.keys(gf.categoryColors ?? {}),
-            });
-            ui.setLegendCollapsed(false);
-          }
-        } else if (payload.type === 'set-basemap' && payload.basemap) {
-          // Agent/MCP-driven base-layer switch (e.g. "enhance" → satellite).
-          // basemapById falls back to the default for an unknown id, so the
-          // resolved .id is always valid.
-          updateBaseLayer(basemapById(payload.basemap).id);
-        } else if (payload.type === 'inspect-layers' && payload.requestId) {
-          // MCP inspect_layers: summarize the deck.gl layers drawn right now.
-          const KEYS = ['radiusScale', 'radiusMinPixels', 'radiusMaxPixels', 'radiusUnits',
-            'widthScale', 'widthMinPixels', 'widthMaxPixels', 'opacity', 'visible',
-            'generationVisible', 'capacityVisible', 'filterEnabled', 'filterRange'];
-          const ov = window.__gsOverlay;
-          const deck = ov?._deck;
-          const m = ov?._map;
-          let deckInfo = null;
-          try {
-            const managed = deck?.layerManager?.getLayers?.() ?? [];
-            deckInfo = {
-              initialized: !!deck?.isInitialized,
-              metrics: deck?.metrics ? { fps: deck.metrics.fps, framesRedrawn: deck.metrics.framesRedrawn,
-                redrawCount: deck.metrics.redraw } : null,
-              needsRedraw: deck?.needsRedraw?.({ clearRedrawFlags: false }) ?? null,
-              managed: managed.filter((l) => !l.parent).map((l) => ({
-                id: l.id, loaded: l.isLoaded, visible: l.props.visible,
-                numInstances: l.getNumInstances?.() ?? null,
-                sublayers: (l.getSubLayers?.() || []).length,
-              })),
-              // getStyle() leaves custom layers out, so ask getLayer for each one.
-              attachedToMap: m ? (window.__gsDeckLayers || []).filter((l) => l && m.getLayer(l.id)).map((l) => l.id) : null,
-              pendingLayerUpdate: deck?.layerManager?.needsUpdate?.() || false,
-              animationLoop: deck?.animationLoop ? { running: !!deck.animationLoop._running,
-                frameId: deck.animationLoop._animationFrameId ?? null } : null,
-              layerApplies: window.__gsLayerApplies || 0,
-              viewport: deck?.getViewports?.()[0] ? { w: deck.getViewports()[0].width, h: deck.getViewports()[0].height } : null,
-            };
-          } catch (e) {
-            deckInfo = { error: String(e?.message || e) };
-          }
-          const result = {
-            deck: deckInfo,
-            layers: (window.__gsDeckLayers || []).map((l) => {
-              const p = l.props || {};
-              const out = { id: l.id, class: l.constructor?.name,
-                count: Array.isArray(p.data) ? p.data.length : (p.data?.length ?? null) };
-              for (const k of KEYS) if (p[k] !== undefined) out[k] = p[k];
-              return out;
-            }),
-            window: (() => {
-              const st = window.__gsMapState;
-              if (!st) return null;
-              const FK = ['filterEnabled', 'filterProperty', 'filterCategories', 'hoverCategory',
-                'displayMode', 'generationVisible', 'capacityVisible'];
-              const per = {};
-              for (const lc of st.configs || []) {
-                const ls = st.localStyle?.[lc.id] || {};
-                const o = { visible: st.visibility?.[lc.id] !== false, hasGeo: !!st.geo?.[lc.id] };
-                for (const k of FK) if (ls[k] !== undefined) o[k] = ls[k];
-                const ds = layerToDatasetsRef.current.get(lc.id);
-                if (ds) {
-                  o.buffers = Object.fromEntries([...ds].map(([role, dsId]) => {
-                    const b = timeseriesBuffersRef.current.get(dsId);
-                    return [role, b ? { dsId, hasIndex: b.getTimestampAtIndex?.(window.__gsClockIndex) != null } : null];
-                  }));
-                }
-                per[lc.id] = o;
-              }
-              const dd = window.__gsDrillDown;
-              return {
-                clockIndex: window.__gsClockIndex,
-                drillDown: dd ? { hiddenLayers: [...(dd.hiddenLayers || [])], shownLayers: [...(dd.shownLayers || [])],
-                  filteredLayers: [...(dd.filteredLayers || [])], zoomThreshold: dd.zoomThreshold } : null,
-                layers: per,
-              };
-            })(),
-          };
-          const g = window.__GRIDSIGHT__;
-          const q = g?.apiKey ? `?api_key=${encodeURIComponent(g.apiKey)}` : '';
-          await fetch(`${g?.backendUrl || ''}/internal/capture/result/${encodeURIComponent(payload.requestId)}${q}`, {
-            method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ notes: [JSON.stringify(result)] }),
-          }).catch((e) => console.error('[inspect-layers] upload failed', e));
-        } else if (payload.type === 'set-legend-open') {
-          setLegendOpen(!!payload.open);
-        } else if (payload.type === 'capture-view' && payload.requestId) {
-          // MCP capture_view: render the window to a PNG and hand it back.
-          const { captureView } = await import('../lib/captureView.js');
-          let result;
-          try {
-            result = await captureView({
-              map: mapRef.current?.getMap?.(),
-              includeUi: payload.includeUi !== false,
-              maxWidth: payload.maxWidth || 1600,
-            });
-          } catch (e) {
-            result = { error: String(e?.message || e) };
-          }
-          const g = window.__GRIDSIGHT__;
-          const base = g?.backendUrl || '';
-          const q = g?.apiKey ? `?api_key=${encodeURIComponent(g.apiKey)}` : '';
-          await fetch(`${base}/internal/capture/result/${encodeURIComponent(payload.requestId)}${q}`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(result),
-          }).catch((e) => console.error('[capture-view] upload failed', e));
-        } else if (payload.type === 'capture-perspective') {
-          const capture = captureLiveStateRef.current;
-          const blob = capture ? await capture() : null;
-          if (!blob) return;
-          const { id: perspectiveId } = await createPerspective({
-            name: payload.name || 'Saved view',
-            description: payload.description || '',
-            config: blob,
-          });
-          if (payload.storyName && perspectiveId != null) {
-            const { id: storyId } = await createStory({
-              name: payload.storyName,
-              description: payload.description || '',
-            });
-            if (storyId != null) {
-              await addStoryStep(storyId, {
-                perspective_id: perspectiveId,
-                narration: payload.description || '',
-              });
-            }
-          }
-        }
-      } catch (e) {
-        console.warn('[App] mcp channel error:', e);
-      }
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  useMcpCommandRouter({
+    handleApplyPerspective,
+    layout,
+    ui,
+    map,
+    mapRef,
+    extensions,
+    setHiddenBasemapCategories,
+    refreshExtensionsAndLayers,
+    bootstrapLayers,
+    filterLayersByExtensions,
+    handleAILayerVisibilityChanged,
+    handleAILayerStyleChanged,
+    handleAILayerGeoMappingChanged,
+    updateBaseLayer,
+    layerToDatasetsRef,
+    timeseriesBuffersRef,
+    setLegendOpen,
+    setCompareConfig,
+    setCompareOpen,
+    setCompareMountKey,
+    captureLiveStateRef,
+  });
 
   // Extension on/off handler shared between the sidebar icon and the
   // registered ExtensionsPanel (inline or popped-out). Persists via
@@ -1623,6 +1948,11 @@ export function App() {
   applyDispatchersRef.current = {
     setViewState,
     setBaseLayer: updateBaseLayer,
+    setHiddenBasemapFeatures: (arr) => {
+      const next = new Set(arr || []);
+      setHiddenBasemapCategories(next);
+      saveHiddenCategories(next);
+    },
     updateScenarioState,
     // When a perspective is applied, the chapter is the AUTHORITY for
     // which layers are visible. Layers absent from the chapter's
@@ -1703,7 +2033,168 @@ export function App() {
         console.warn('[App] applyInputControls failed:', e);
       }
     },
+    applyCompareState: ({ active, config }) => {
+      setCompareConfig(config || null);
+      setCompareOpen(!!active);
+      if (active) setCompareMountKey((k) => k + 1);
+    },
+    applyWeatherState: (nextWeather) => {
+      setWeatherState(normalizeWeatherConfig(nextWeather));
+    },
+    applyChartBoardState: (nextBoard) => {
+      setChartBoardState(normalizeChartBoardConfig(nextBoard));
+    },
   };
+
+  // Single-scenario tile styling round-trip: load a tile's scenario into the
+  // main GridSight map with the Layers panel open so the user can style it
+  // freely, then capture all layer styles/visibility/basemap/camera back into
+  // the tile (or as a brand-new tile) for Compare & Stories.
+  const handleStartTileStyling = useCallback(({ tileId, tile, slot, camera: tileCam, baseLayer: tileBase }) => {
+    if (!slot?.project || !slot?.scenario) return;
+    appliedTileStyleRef.current = null;
+    setTileStylingSession({ tileId, tile, slot });
+    setCompareOpen(false);
+    updateScenarioState((prev) => ({
+      ...prev,
+      project: slot.project,
+      scenario: slot.scenario,
+    }));
+    if (tileBase) updateBaseLayer(basemapById(tileBase).id);
+    if (Array.isArray(tile?.hiddenBasemapFeatures)) {
+      const nextHidden = new Set(tile.hiddenBasemapFeatures);
+      setHiddenBasemapCategories(nextHidden);
+      saveHiddenCategories(nextHidden);
+    }
+    if (tileCam && Number.isFinite(tileCam.longitude) && Number.isFinite(tileCam.latitude)) {
+      setViewState((prev) => ({
+        ...prev,
+        longitude: Number(tileCam.longitude),
+        latitude: Number(tileCam.latitude),
+        zoom: Number.isFinite(tileCam.zoom) ? Number(tileCam.zoom) : prev.zoom,
+        bearing: Number(tileCam.bearing || 0),
+        pitch: Number(tileCam.pitch || 0),
+      }));
+    }
+    ui.setSidebarMode('full');
+    layout.setListItemOpen((prev) => ({ ...prev, layers: true }));
+  }, [ui, layout]);
+
+  useEffect(() => {
+    if (!tileStylingSession || compareOpen) return;
+    const existingStyles = tileStylingSession.tile?.layerStyles;
+    if (!existingStyles || !map.state.configs.length) return;
+    if (
+      scenarioState?.project !== tileStylingSession.slot?.project
+      || scenarioState?.scenario !== tileStylingSession.slot?.scenario
+    ) return;
+    const sessionKey = `${tileStylingSession.tileId}::${scenarioState.project}::${scenarioState.scenario}`;
+    if (appliedTileStyleRef.current === sessionKey) return;
+    appliedTileStyleRef.current = sessionKey;
+    for (const lc of map.state.configs) {
+      const ovr = existingStyles[String(lc.id)] || existingStyles[lc.deck_layer_type];
+      if (ovr && typeof ovr === 'object') {
+        map.patchLayerStyle(lc.id, ovr);
+      }
+    }
+  }, [tileStylingSession, compareOpen, map, scenarioState?.project, scenarioState?.scenario]);
+
+  const handleCommitTileStyling = useCallback((asNewTile = false) => {
+    if (!tileStylingSession) return;
+    const capturedLayerStyles = {};
+    let showGen = null;
+    let showTx = null;
+    for (const lc of map.state.configs) {
+      const st = map.state.localStyle[lc.id];
+      if (st && typeof st === 'object') {
+        const cleaned = JSON.parse(JSON.stringify(st));
+        delete cleaned.hoverCategory;
+        capturedLayerStyles[String(lc.id)] = cleaned;
+        if (lc.deck_layer_type) capturedLayerStyles[lc.deck_layer_type] = cleaned;
+      }
+      if (lc.deck_layer_type === 'GeneratorLayer' && lc.id in map.state.visibility) {
+        showGen = map.state.visibility[lc.id] !== false;
+      }
+      if (lc.deck_layer_type === 'TransmissionLayer' && lc.id in map.state.visibility) {
+        showTx = map.state.visibility[lc.id] !== false;
+      }
+    }
+
+    const capturedCamera = {
+      longitude: Number(viewState.longitude),
+      latitude: Number(viewState.latitude),
+      zoom: Number(viewState.zoom),
+      bearing: Number(viewState.bearing || 0),
+      pitch: Number(viewState.pitch || 0),
+    };
+
+    const prevCfg = compareConfigRef.current || {};
+    const prevSlots = Array.isArray(prevCfg.slots) ? prevCfg.slots : [];
+    const baseTiles =
+      Array.isArray(prevCfg.tiles) && prevCfg.tiles.length > 0
+        ? prevCfg.tiles.map((t, i) => normalizeTileConfig(t, t?.slot_id, i))
+        : prevSlots.map((s, i) => normalizeTileConfig({ tile_id: s.slot_id, slot_id: s.slot_id }, s.slot_id, i));
+
+    let nextTiles;
+    let nextTree = prevCfg.tileTree || null;
+    if (asNewTile) {
+      const newTileId = `tile-${Date.now().toString(36)}`;
+      const srcTile = tileStylingSession.tile || {};
+      const newTile = normalizeTileConfig(
+        {
+          ...srcTile,
+          tile_id: newTileId,
+          title: srcTile.title ? `${srcTile.title} (Styled)` : `${tileStylingSession.slot?.label || tileStylingSession.slot?.scenario} (Styled)`,
+          slot_id: tileStylingSession.slot?.slot_id || srcTile.slot_id,
+          renderMode: 'raw',
+          cameraLink: 'independent',
+          camera: capturedCamera,
+          baseLayer: BaseLayer,
+          hiddenBasemapFeatures: [...hiddenBasemapCategories].sort(),
+          showGenerators: showGen,
+          showTransmission: showTx,
+          genRadiusMult: null,
+          txWidthMult: null,
+          layerStyles: capturedLayerStyles,
+        },
+        tileStylingSession.slot?.slot_id,
+        baseTiles.length,
+      );
+      nextTiles = [...baseTiles, newTile];
+      const baseTree = nextTree || buildTileTreePreset(baseTiles.map((t) => t.tile_id), prevCfg.gridPreset || 'even');
+      nextTree = splitLeaf(baseTree, tileStylingSession.tileId, newTileId, 'row');
+    } else {
+      nextTiles = baseTiles.map((t) =>
+        t.tile_id === tileStylingSession.tileId
+          ? normalizeTileConfig(
+              {
+                ...t,
+                renderMode: 'raw',
+                cameraLink: 'independent',
+                camera: capturedCamera,
+                baseLayer: BaseLayer,
+                showGenerators: showGen,
+                showTransmission: showTx,
+                genRadiusMult: null,
+                txWidthMult: null,
+                layerStyles: capturedLayerStyles,
+              },
+              t.slot_id,
+            )
+          : t,
+      );
+    }
+
+    setCompareConfig({
+      ...prevCfg,
+      layoutMode: 'grid',
+      tiles: nextTiles,
+      tileTree: nextTree,
+    });
+    setCompareMountKey((k) => k + 1);
+    setTileStylingSession(null);
+    setCompareOpen(true);
+  }, [tileStylingSession, map.state.configs, map.state.localStyle, map.state.visibility, viewState, BaseLayer, hiddenBasemapCategories]);
 
   // ── Render ────────────────────────────────────────────────────────────────
   // The `?view=chartTray` path used to live here as an early-return branch
@@ -1722,6 +2213,19 @@ export function App() {
   // interaction state) and was intentionally skipped in this pass.
 
   const sessionColor = bus.getSessionColor();
+
+  // Pop-out synced compare pane (?compareSlot=...) for multi-monitor layouts
+  if (popoutCompareSpec?.slot) {
+    return (
+      <Suspense fallback={null}>
+        <CompareWorkspace
+          baseLayer={BaseLayer}
+          initialViewState={viewState}
+          popoutSpec={popoutCompareSpec}
+        />
+      </Suspense>
+    );
+  }
 
   return (
     <Box sx={{
@@ -1819,6 +2323,8 @@ export function App() {
               onApplyChapter={handleApplyPerspective}
               onCapture={() => captureLiveStateRef.current?.()}
               onGiveControlOpen={() => ui.setGiveControlOpen(true)}
+              compareOpen={compareOpen}
+              onOpenCompare={() => setCompareOpen((v) => !v)}
             />
           )}
           <Divider />
@@ -1849,6 +2355,7 @@ export function App() {
             setChartsMenu={ui.setChartsMenu}
             onToggleExtension={handleExtensionToggle}
             onOpenInputControls={(e) => handleListItemClick('inputControls', e)}
+            onOpenUiPanel={(panelSpec) => setActiveExtensionPanel(panelSpec)}
           />
           <SidebarToolsList
             showLabels={showLabels}
@@ -1856,7 +2363,11 @@ export function App() {
             onColorPaletteClick={() => {
               ui.setColorPanelOpen(!ui.state.colorPanelOpen);
               // Close tray panels when opening color palette
-              layout.setListItemOpen({ layers: false, data: false, inputControls: false, animation: false, display: false, extensions: false, agentIntegration: false, developer: false });
+              layout.setListItemOpen({ layers: false, data: false, inputControls: false, animation: false, display: false, extensions: false, compute: false, agentIntegration: false, developer: false });
+            }}
+            weatherPanelOpen={weatherState.panelOpen}
+            onWeatherPanelClick={() => {
+              setWeatherState((prev) => ({ ...prev, panelOpen: !prev.panelOpen }));
             }}
             openKey={Object.entries(layout.state.listItemOpen).find(([, v]) => v)?.[0] ?? null}
             onSettingsSectionClick={handleListItemClick}
@@ -1869,8 +2380,33 @@ export function App() {
             layers={layers}
             interleaved
             showStats={stats.show}
+            exposeDebugGlobal
             useDevicePixelRatio={forceDpr1.enabled ? 1 : undefined}
             onError={handleDeckError}
+          />
+
+          <WeatherControlsPanel
+            weatherState={weatherState}
+            onChangeWeatherState={setWeatherState}
+            onSelectPreset={handleSelectWeatherPreset}
+            onChangeStepMinutes={(mins) => {
+              lastSyncedWeatherTimelineRef.current = '';
+              setWeatherState((prev) => ({ ...prev, stepMinutes: mins }));
+              if (weatherFrame.timestamps?.length > 1) {
+                syncStormToMainClock(weatherFrame.timestamps, mins, effectiveWeatherTimestamp, true);
+              }
+            }}
+            onOpenTimeline={(e) => handleListItemClick('animation', e)}
+            availableCaches={weatherCaches}
+            nexradCachedTiles={nexradCachedTiles}
+            effectiveTimestampUtc={effectiveWeatherTimestamp || weatherFrame.timestamp_utc}
+            timelineModeLabel={
+              clockState.source === 'weather'
+                ? 'Timeline · Storm Window'
+                : 'Timeline · Synced to Scenario'
+            }
+            loading={weatherLoading}
+            onClose={() => setWeatherState((prev) => ({ ...prev, panelOpen: false }))}
           />
 
           <Suspense fallback={null}>
@@ -1887,11 +2423,26 @@ export function App() {
               scenarioState={scenarioState}
               onPopOutChart={openEntityChart}
               onPopOutBuiltinTimeseries={openBuiltinTimeseries}
+              onPopOutUiPanel={(panelSpec) => setActiveExtensionPanel(panelSpec)}
+              onFlyTo={handleExtensionPanelFlyTo}
               webgpu={gpuCapabilities.webgpu}
               inputControlRefreshKey={versions.state.inputControlRefreshKey}
               onInputControlInvalidated={handleDatasetsInvalidated}
             />
           </Suspense>
+
+          {activeExtensionPanel && (
+            <Suspense fallback={null}>
+              <ExtensionPanelHost
+                panel={activeExtensionPanel}
+                scenarioState={scenarioState}
+                interactionState={interactionState}
+                currentTime={currentTime}
+                onFlyTo={handleExtensionPanelFlyTo}
+                onClose={() => setActiveExtensionPanel(null)}
+              />
+            </Suspense>
+          )}
 
           {Object.values(layout.state.listItemOpen).some(Boolean) && (
               <Box
@@ -1939,7 +2490,7 @@ export function App() {
                   onClockChange={updateClockState}
                   clockColor={clockUi.state.color}
                   onClockColorChange={clockUi.setColor}
-                  currentTimeLabel={currentTime}
+                  currentTimeLabel={displayClockTime}
                   genericLayers={map.state.configs.filter(lc => {
                     const ext = lc.source_extension || lc.extension_name;
                     return !ext || !disabledExtensions.has(ext);
@@ -1959,6 +2510,9 @@ export function App() {
                   onLayerActions={handleLayerActions}
                   inputControlRefreshKey={versions.state.inputControlRefreshKey}
                   onExtensionPrefChanged={refreshExtensionsAndLayers}
+                  onSelectScenario={(project, scenario) => {
+                    updateScenarioState((prev) => ({ ...prev, project, scenario }));
+                  }}
                   onAskAI={(prompt) => {
                     layout.setChatPendingMessage(prompt);
                     ui.setChatOpen(true);
@@ -1985,7 +2539,7 @@ export function App() {
           position={clockUi.state.position}
           fontSize={clockUi.state.fontSize}
           color={clockUi.state.color}
-          displayText={currentTime}
+          displayText={displayClockTime}
           onDragStart={() => ui.setDeckControl(false)}
           onDragStop={handleDragStop}
           onResizePointerDown={onClockResizePointerDown}
@@ -2001,7 +2555,95 @@ export function App() {
         />
       </MapView>
       <ViewportDebugHUD mapRef={mapRef} />
-      {!isDisplay && <ChatPanel open={ui.state.chatOpen} onClose={() => ui.setChatOpen(false)} chartDAG={chartDAG} webgpu={gpuCapabilities.webgpu} onInputControlChanged={handleAIInputControlChanged} onLayerStyleChanged={handleAILayerStyleChanged} onLayerVisibilityChanged={handleAILayerVisibilityChanged} onCrossLayerConfig={handleAICrossLayerConfig} onApplyPerspective={handleAIApplyPerspective} onCreatePerspective={handleAICreatePerspective} onApplyStory={handleAIApplyStory} onSwitchScenario={handleAISwitchScenario} onHoverChart={handleAIHoverChart} anchoredLayers={map.state.anchoredLayers} anchoredCharts={map.state.anchoredCharts} activeExtensions={ui.state.expandedExt ? [ui.state.expandedExt] : extensions.filter(e => e.state !== "disabled").map(e => e.name)} pendingMessage={layout.state.chatPendingMessage} onPendingMessageConsumed={() => layout.setChatPendingMessage(null)} suggestedPrompts={activeStoryPrompts} activeStoryId={layout.state.activeStory} activePerspectiveId={layout.state.activePerspective} visibleLayerIds={Object.entries(map.state.visibility).filter(([, v]) => v).map(([k]) => Number(k))} onExpandedChange={setChatDrawerExpanded} trayInset={trayWidth} />}
+      {tileStylingSession && !compareOpen && (
+        <Paper
+          elevation={8}
+          sx={{
+            position: "fixed",
+            top: 12,
+            left: "50%",
+            transform: "translateX(-50%)",
+            zIndex: 1450,
+            px: 1.75,
+            py: 0.9,
+            display: "flex",
+            alignItems: "center",
+            gap: 1.25,
+            borderRadius: 1.5,
+            border: "1px solid",
+            borderColor: "primary.main",
+            bgcolor: theme.custom?.panel?.bgcolor || "background.paper",
+            color: theme.custom?.panel?.color || "text.primary",
+            backdropFilter: theme.custom?.panel?.backdropFilter || "blur(12px)",
+          }}
+        >
+          <Box>
+            <Typography variant="caption" sx={{ fontWeight: 700, display: "block" }}>
+              Styling Tile: {tileStylingSession.tile?.title || tileStylingSession.slot?.label || tileStylingSession.slot?.scenario}
+            </Typography>
+            <Typography variant="caption" sx={{ color: "text.secondary", fontSize: "0.7rem" }}>
+              Adjust layers, colors, radius & line width in the Layers panel, then save back to Compare.
+            </Typography>
+          </Box>
+          <Button
+            size="small"
+            variant="contained"
+            onClick={() => handleCommitTileStyling(false)}
+            sx={{ textTransform: "none", whiteSpace: "nowrap" }}
+          >
+            Save to Tile & Return
+          </Button>
+          <Button
+            size="small"
+            variant="outlined"
+            onClick={() => handleCommitTileStyling(true)}
+            sx={{ textTransform: "none", whiteSpace: "nowrap" }}
+          >
+            Save as New Tile
+          </Button>
+          <Button
+            size="small"
+            color="inherit"
+            onClick={() => {
+              setTileStylingSession(null);
+              setCompareOpen(true);
+            }}
+            sx={{ textTransform: "none" }}
+          >
+            Cancel
+          </Button>
+        </Paper>
+      )}
+      {chartBoardState?.enabled && (
+        <Suspense fallback={null}>
+          <ChartBoardWorkspace
+            chartBoard={chartBoardState}
+            onChangeChartBoard={setChartBoardState}
+            project={scenarioState?.project || ''}
+            scenario={scenarioState?.scenario || ''}
+            sidebarOffsetPx={currentDrawerWidth}
+          />
+        </Suspense>
+      )}
+      {compareOpen && (
+        <Suspense fallback={null}>
+          <CompareWorkspace
+            key={compareMountKey}
+            baseLayer={BaseLayer}
+            initialViewState={viewState}
+            initialConfig={compareConfig}
+            onConfigChange={setCompareConfig}
+            onExit={() => setCompareOpen(false)}
+            onOpenEntityChart={(payload) => openCompareEntityChart(payload)}
+            onStartTileStyling={handleStartTileStyling}
+            externalStepRequest={compareStepRequest}
+            onStepReport={setCompareStepIndex}
+            clockState={clockState}
+            updateClockState={updateClockState}
+          />
+        </Suspense>
+      )}
+      {!isDisplay && <ChatPanel open={ui.state.chatOpen} onClose={() => ui.setChatOpen(false)} chartDAG={chartDAG} webgpu={gpuCapabilities.webgpu} onInputControlChanged={handleAIInputControlChanged} onLayerStyleChanged={handleAILayerStyleChanged} onLayerVisibilityChanged={handleAILayerVisibilityChanged} onCrossLayerConfig={handleAICrossLayerConfig} onApplyPerspective={handleAIApplyPerspective} onCreatePerspective={handleAICreatePerspective} onApplyStory={handleAIApplyStory} onSwitchScenario={handleAISwitchScenario} onHoverChart={handleAIHoverChart} anchoredLayers={map.state.anchoredLayers} anchoredCharts={map.state.anchoredCharts} activeExtensions={ui.state.expandedExt ? [ui.state.expandedExt] : extensions.filter(e => e.state !== "disabled").map(e => e.name)} activeProject={scenarioState?.project || null} pendingMessage={layout.state.chatPendingMessage} onPendingMessageConsumed={() => layout.setChatPendingMessage(null)} suggestedPrompts={activeStoryPrompts} activeStoryId={layout.state.activeStory} activePerspectiveId={layout.state.activePerspective} visibleLayerIds={Object.entries(map.state.visibility).filter(([, v]) => v).map(([k]) => Number(k))} onExpandedChange={setChatDrawerExpanded} trayInset={trayWidth} />}
       {layout.state.previewSource && <DataPreviewPanel source={layout.state.previewSource} onClose={() => layout.setPreviewSource(null)} />}
       <DialogsHost
         extDialogs={extDialogs}

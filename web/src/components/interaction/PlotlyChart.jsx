@@ -308,8 +308,18 @@ function buildTraces(data, chartType, chartOptions, isDark = false) {
   const columns = Object.keys(data[0]);
   const xCol = columns.find((c) => c === 'label' || c === 'x' || c === 'name') || columns[0];
   const valueCols = columns.filter((c) => c !== xCol && c !== 'color');
+  const seriesColors = chartOptions?.series_colors || {};
+  const seriesStyles = chartOptions?.series_styles || {};
+  const stackedSet = new Set(Array.isArray(chartOptions?.stacked_series) ? chartOptions.stacked_series : []);
+  // Draw stacked area traces first so unstacked overlay lines (e.g. totals) render cleanly on top.
+  const orderedCols = stackedSet.size > 0
+    ? [
+      ...valueCols.filter((c) => stackedSet.has(c)),
+      ...valueCols.filter((c) => !stackedSet.has(c)),
+    ]
+    : valueCols;
   const xValues = data.map((r) => r[xCol]);
-  const traces = valueCols.map((col) => {
+  const traces = orderedCols.map((col) => {
     const values = data.map((r) => {
       const v = Number(r[col]);
       return Number.isFinite(v) ? v / valueScale : r[col];
@@ -319,6 +329,22 @@ function buildTraces(data, chartType, chartOptions, isDark = false) {
       : { x: xValues, y: values, name: col };
     trace.type = plotlyType;
     if (plotlyMode) trace.mode = plotlyMode;
+    const colColor = seriesColors[col];
+    const colStyle = seriesStyles[col] || {};
+    if (stackedSet.has(col)) {
+      trace.stackgroup = 'one';
+      trace.mode = 'lines';
+      trace.line = {
+        width: colStyle.width ?? 0.5,
+        ...(colColor ? { color: colColor } : {}),
+      };
+    } else if (colColor || Object.keys(colStyle).length > 0) {
+      trace.line = {
+        ...(colColor ? { color: colColor } : {}),
+        ...(colStyle.width != null ? { width: colStyle.width } : {}),
+        ...(colStyle.dash ? { dash: colStyle.dash } : {}),
+      };
+    }
     if (barLine) trace.marker = { line: barLine };
     return trace;
   });
@@ -339,6 +365,30 @@ function buildTraces(data, chartType, chartOptions, isDark = false) {
 }
 
 /**
+ * Carry forward user-toggled legend visibility (`visible: 'legendonly' | false | true`)
+ * from the currently rendered Plotly traces (`node.data`) onto freshly rebuilt traces,
+ * matched by trace `name`, so panning/filtering data (e.g. Magnifying Glass brush)
+ * does not re-enable series the user explicitly turned off.
+ */
+export function preserveTraceVisibility(traces, prevData) {
+  if (!Array.isArray(traces) || !traces.length || !Array.isArray(prevData) || !prevData.length) {
+    return traces;
+  }
+  const visByName = new Map();
+  for (const t of prevData) {
+    if (t?.name != null && t.visible !== undefined) {
+      visByName.set(String(t.name), t.visible);
+    }
+  }
+  if (visByName.size === 0) return traces;
+  return traces.map((t) => {
+    if (!t || t.name == null || t.visible !== undefined) return t;
+    const prevVis = visByName.get(String(t.name));
+    return prevVis !== undefined ? { ...t, visible: prevVis } : t;
+  });
+}
+
+/**
  * PlotlyChart — lazy-loaded Plotly.js renderer for extension charts.
  *
  * Props:
@@ -351,6 +401,7 @@ function buildTraces(data, chartType, chartOptions, isDark = false) {
  */
 export default function PlotlyChart({ data, chartSpec, onPointClick, fillParent }) {
   const containerRef = useRef(null);
+  const prevChartKeyRef = useRef(null);
   const [Plotly, setPlotly] = useState(null);
   const [loading, setLoading] = useState(true);
   const theme = useTheme();
@@ -389,6 +440,7 @@ export default function PlotlyChart({ data, chartSpec, onPointClick, fillParent 
   // combined with a `Plotly.purge` cleanup wiped + redrew on every render
   // — that's the visible flash when an unrelated control changes.
   const chartType = chartSpec?.chart_type || 'line';
+  const chartKey = `${chartSpec?.name || ''}::${chartType}`;
   const optionsKey = JSON.stringify(chartSpec?.chart_options ?? null);
 
   useEffect(() => {
@@ -421,12 +473,16 @@ export default function PlotlyChart({ data, chartSpec, onPointClick, fillParent 
     }
     const useExplicitSize = displayScale !== 1;
 
-    const { data: traces, layout } = buildTraces(
+    const { data: builtTraces, layout } = buildTraces(
       data,
       chartType,
       chartSpec?.chart_options,
       isDark,
     );
+    const traces = prevChartKeyRef.current === chartKey
+      ? preserveTraceVisibility(builtTraces, node.data)
+      : builtTraces;
+    prevChartKeyRef.current = chartKey;
 
     const themedLayout = buildThemedPlotlyLayout(layout, {
       isDark, displayScale, width: w, height: h,
@@ -455,7 +511,7 @@ export default function PlotlyChart({ data, chartSpec, onPointClick, fillParent 
     // No purge in cleanup — Plotly.react handles incremental updates.
     // The purge-on-unmount lives in a separate effect below so the chart
     // doesn't get wiped between renders when chartSpec identity churns.
-  }, [Plotly, data, chartType, optionsKey, isDark, hasDirectTraces, displayScale, size]);
+  }, [Plotly, data, chartType, chartKey, optionsKey, isDark, hasDirectTraces, displayScale, size]);
 
   // Unmount cleanup — runs once when the component is removed (popup
   // dismissed, layer hidden, etc.), not between renders.

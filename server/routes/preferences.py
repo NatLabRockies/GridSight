@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 import db
 from lib.auth import require_api_key
 from lib.responses import make_response
-from routes.extensions import _get_or_create_default_user
+from db import get_or_create_default_user as _get_or_create_default_user
 from models.orm import UserPreference
 
 logger = logging.getLogger("gridsight")

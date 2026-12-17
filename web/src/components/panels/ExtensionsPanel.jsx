@@ -29,6 +29,7 @@ import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import ScreenShareIcon from '@mui/icons-material/ScreenShare';
 
 import { fetchExtensionCharts } from '../../lib/loaders.js';
+import { groupExtensionsByDomain } from '../../lib/extensionDomains.js';
 import ExtensionScenarioPicker from '../controllers/ExtensionScenarioPicker.jsx';
 
 export default function ExtensionsPanel({
@@ -53,18 +54,41 @@ export default function ExtensionsPanel({
     );
   }
 
+  const domainGroups = groupExtensionsByDomain(dataProviders);
+
   return (
     <Box sx={{ width: '100%', height: '100%', overflowY: 'auto' }}>
-      {dataProviders.map((ext) => (
-        <ExtensionRow
-          key={ext.name}
-          ext={ext}
-          scenarioState={scenarioState}
-          onScenarioChange={onScenarioChange}
-          onToggleExtension={onToggleExtension}
-          onOpenChart={onOpenChart}
-          onOpenChartAndMirror={onOpenChartAndMirror}
-        />
+      {domainGroups.map((group) => (
+        <Box key={group.key}>
+          <Typography
+            variant="overline"
+            color="text.secondary"
+            sx={{
+              px: 1.5,
+              pt: 1.25,
+              pb: 0.25,
+              display: 'block',
+              lineHeight: 1.4,
+              fontWeight: 600,
+              bgcolor: 'action.hover',
+              borderBottom: 1,
+              borderColor: 'divider',
+            }}
+          >
+            {group.label}
+          </Typography>
+          {group.extensions.map((ext) => (
+            <ExtensionRow
+              key={ext.name}
+              ext={ext}
+              scenarioState={scenarioState}
+              onScenarioChange={onScenarioChange}
+              onToggleExtension={onToggleExtension}
+              onOpenChart={onOpenChart}
+              onOpenChartAndMirror={onOpenChartAndMirror}
+            />
+          ))}
+        </Box>
       ))}
     </Box>
   );

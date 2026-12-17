@@ -21,10 +21,12 @@ const KEY_EFFORT = 'gridsight.ai.reasoningEffort';
 const KEY_INSTRUCTIONS = 'gridsight.ai.extraInstructions';
 
 export const REASONING_EFFORTS = [
+  { id: 'auto', label: 'Auto', hint: 'fast for viz/UI tweaks; turns on thinking for SQL & compare analysis' },
+  { id: 'none', label: 'Off', hint: 'no thinking tokens — fastest for simple map & layer actions' },
   { id: 'default', label: 'Server default', hint: 'whatever this deployment configured' },
-  { id: 'low', label: 'Low', hint: 'fastest — best for tool calls and simple asks' },
+  { id: 'low', label: 'Low', hint: 'light reasoning — fast for tool calls' },
   { id: 'medium', label: 'Medium', hint: 'balanced' },
-  { id: 'high', label: 'High', hint: 'slowest — for multi-step analysis' },
+  { id: 'high', label: 'High', hint: 'slowest — for deep multi-step analysis' },
 ];
 
 const VALID = new Set(REASONING_EFFORTS.map((e) => e.id));
@@ -32,9 +34,9 @@ const VALID = new Set(REASONING_EFFORTS.map((e) => e.id));
 export function getReasoningEffort() {
   try {
     const v = localStorage.getItem(KEY_EFFORT);
-    return VALID.has(v) ? v : 'default';
+    return VALID.has(v) ? v : 'auto';
   } catch {
-    return 'default';
+    return 'auto';
   }
 }
 

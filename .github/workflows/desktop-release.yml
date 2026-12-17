@@ -287,7 +287,18 @@ jobs:
           body: |
             ## Install
 
-            ### macOS
+            ### Quick install (recommended)
+
+            - **macOS (Apple Silicon):**
+              ```bash
+              curl -fsSL https://raw.githubusercontent.com/NatLabRockies/GridSight/main/scripts/install.sh | sh
+              ```
+            - **Windows (PowerShell):**
+              ```powershell
+              irm https://raw.githubusercontent.com/NatLabRockies/GridSight/main/scripts/install.ps1 | iex
+              ```
+
+            ### Manual install — macOS
 
             1. Download the `.dmg`, open it, drag **GridSight.app** to Applications.
             2. On **macOS 14 (Sonoma) or earlier**: right-click GridSight in
@@ -304,9 +315,9 @@ jobs:
             "damaged," but Gatekeeper still requires explicit user
             consent on first launch.
 
-            ### Windows
+            ### Manual install — Windows
 
-            Download the `.exe` (NSIS) or `.msi` and run it. SmartScreen
+            Download the `.exe` (NSIS, per-user — no admin required) or `.msi` and run it. SmartScreen
             will warn that the publisher is unrecognized — click
             **More info → Run anyway**.
           # NOTE: ``make_latest`` is intentionally NOT set. GitHub auto-

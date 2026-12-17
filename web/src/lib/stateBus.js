@@ -844,6 +844,9 @@ export function openSyncedTab(options = {}) {
 
   const extraParams = {};
   if (options.view) extraParams.view = options.view;
+  if (options.extraParams && typeof options.extraParams === "object") {
+    Object.assign(extraParams, options.extraParams);
+  }
 
   const params = bus.buildPopoutParams(extraParams);
   const base = window.location.origin + window.location.pathname;

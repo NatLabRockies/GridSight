@@ -32,14 +32,18 @@ class ChatBody(BaseModel):
     images: list[str] | None = None
     webgpu_available: bool = False
     active_extensions: list[str] | None = None
+    active_project: str | None = None
     active_story_id: int | None = None
     active_perspective_id: int | None = None
     visible_layer_ids: list[int] | None = None
-    reasoning_effort: str | None = None   # low | medium | high
+    reasoning_effort: str | None = None   # auto | none | low | medium | high
     extra_instructions: str | None = None
     provider: str | None = None
     model: str | None = None
     think: bool | None = None
+    autonomous: bool = False
+    max_rounds: int | None = None
+    max_workflow_runs: int | None = None
 
 
 class AIChartBody(BaseModel):
@@ -352,11 +356,12 @@ class MemorySaveBody(BaseModel):
     memory_type: str = "insight"  # chart | query | insight | perspective_ref | story_ref
     content: dict = {}
     tags: list[str] | None = None
+    project: str | None = None
 
 
 @router.post("/api/memory")
 async def saveMemory(body: MemorySaveBody, _=Depends(require_api_key)):
-    """Persist a reusable artifact to AI memory (reuses the in-app save_memory tool)."""
+    """Persist a reusable artifact to AI memory (project-scoped when ``project`` is set)."""
     import json as _json
 
     from lib.ai.tools import _exec_save_memory
@@ -368,17 +373,20 @@ async def saveMemory(body: MemorySaveBody, _=Depends(require_api_key)):
         "content": body.content,
         "tags": body.tags or [],
     }
+    if body.project:
+        args["project"] = body.project
     return make_response(_json.loads(_exec_save_memory(args, db)))
 
 
 @router.get("/api/memory/search")
 async def searchMemory(
-    query: str,
+    query: str = "",
     memory_type: str | None = None,
+    project: str | None = None,
     limit: int = 10,
     _=Depends(require_api_key),
 ):
-    """Search AI memory (reuses the in-app search_memory tool)."""
+    """Search AI memory (strictly isolated to ``project`` when provided)."""
     import json as _json
 
     from lib.ai.tools import _exec_search_memory
@@ -386,6 +394,8 @@ async def searchMemory(
     args: dict = {"query": query, "limit": limit}
     if memory_type:
         args["memory_type"] = memory_type
+    if project:
+        args["project"] = project
     return make_response(_json.loads(_exec_search_memory(args, db)))
 
 
@@ -429,6 +439,7 @@ async def chatStream(body: ChatBody, request: Request, _=Depends(require_api_key
             webgpu_available=body.webgpu_available,
             db=db,
             active_extensions=body.active_extensions,
+            active_project=body.active_project,
             active_story_id=body.active_story_id,
             active_perspective_id=body.active_perspective_id,
             visible_layer_ids=body.visible_layer_ids,
@@ -437,6 +448,9 @@ async def chatStream(body: ChatBody, request: Request, _=Depends(require_api_key
             think=body.think,
             reasoning_effort=body.reasoning_effort,
             extra_instructions=body.extra_instructions,
+            autonomous=body.autonomous,
+            max_rounds=body.max_rounds,
+            max_workflow_runs=body.max_workflow_runs,
         ),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},

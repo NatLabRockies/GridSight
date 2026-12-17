@@ -67,15 +67,11 @@ out float vAlphaFactor;
 out float vCurtVisible;
 out float vGenVisible;
 
-// File-scope mutable global. Written by vs:#main-start (which runs inside
+// File-scope mutable globals. Written by vs:#main-start (which runs inside
 // main(), where ScatterplotLayer's instanceRadius is in scope), read by
-// vs:DECKGL_FILTER_SIZE. This indirection is required because GLSL parses
-// function bodies at definition time -- and the DECKGL_FILTER_SIZE function
-// is defined BEFORE ScatterplotLayer's instanceRadius declaration in the
-// assembled shader, so referencing instanceRadius inside that function
-// would be a forward-reference compile error. Going through a file-scope
-// global declared in OUR module (before any function defs) sidesteps that.
+// vs:DECKGL_FILTER_SIZE and vs:#main-end.
 float _gpuRadiusScale = 1.0;
+float _gpuDesiredPx = 0.0;
 `;
 
 const fsBody = /* glsl */ `
@@ -160,10 +156,22 @@ const inject = {
       vCurtEdge     = vInnerRatio;
       vAlphaFactor  = mix(a0, a1, frac);
 
+      // Keep fragment-shader outerRadiusPixels & unitPosition in sync with
+      // the GPU-scaled quad so ScatterplotLayer's smoothedge() antialiasing
+      // uses _gpuDesiredPx rather than the tiny unscaled default (which
+      // otherwise discards 100% of pixels when radiusScale < 1 in pixels).
+      outerRadiusPixels = _gpuDesiredPx;
+      float _gpuEdgePad = (scatterplot.antialiasing && _gpuDesiredPx > 0.0)
+        ? (_gpuDesiredPx + SMOOTH_EDGE_RADIUS) / _gpuDesiredPx
+        : 1.0;
+      unitPosition = _gpuEdgePad * positions.xy;
+      geometry.uv = unitPosition;
+
       // Cap-ring outline only in normal mode (curt-mode is a solid
-      // grey disc with no outline).
+      // grey disc with no outline). Use _gpuDesiredPx (the scaled final
+      // pixel radius) rather than unscaled outerRadiusPixels.
       vRingThickness = (!curtMode && capOn)
-        ? clamp(generator.ringPixelsBoth / max(outerRadiusPixels, 1e-6), 0.0, 1.0)
+        ? clamp(generator.ringPixelsBoth / max(_gpuDesiredPx, 1e-6), 0.0, 1.0)
         : 0.0;
 
       // vCurtVisible is now the per-feature curt-mode flag (NOT the
@@ -232,22 +240,20 @@ const inject = {
       float _gdesiredPx = clamp(
         project_size_to_pixel(scatterplot.radiusScale * _gouterMW, scatterplot.radiusUnits),
         scatterplot.radiusMinPixels, scatterplot.radiusMaxPixels);
-      // Default that ScatterplotLayer's main() will compute when instanceRadius=1
-      // (caller pins getRadius: 1 for the GPU branch). We floor at 1 px to
-      // keep the divisor well-conditioned: when the user sets
-      // radiusMinPixels = 0, deck.gl's clamp loses its floor and at low
-      // zooms project_size_to_pixel(radiusScale) shrinks to a fraction
-      // of a pixel — division precision then inflates _gpuRadiusScale and
-      // some dots saturate at radiusMaxPixels. The floor is invisible at
-      // sub-pixel scales (sub-1px features aren't visible anyway) but
-      // keeps the ratio stable when min=0.
-      float _gdefaultPx = max(clamp(
+      _gpuDesiredPx = _gdesiredPx;
+      // Exact quad half-size ScatterplotLayer will emit for instanceRadius=1
+      // (including SMOOTH_EDGE_RADIUS when antialiasing is enabled) vs. the
+      // desired quad half-size for _gpuDesiredPx. Scaling size by this ratio
+      // makes the rendered quad match _gpuDesiredPx + SMOOTH_EDGE_RADIUS
+      // exactly even when radiusUnits='pixels' and radiusScale < 1 (e.g. 0.055).
+      float _gdefaultPx = clamp(
         project_size_to_pixel(scatterplot.radiusScale, scatterplot.radiusUnits),
-        scatterplot.radiusMinPixels, scatterplot.radiusMaxPixels), 1.0);
-      // Ratio: scaling 'size' (which is positions × default × edgePadding)
-      // by this factor gives positions × desired × edgePadding — matching
-      // legacy d.radius = outerMW × radiusScale visually.
-      _gpuRadiusScale = _gdesiredPx / _gdefaultPx;
+        scatterplot.radiusMinPixels, scatterplot.radiusMaxPixels);
+      float _gorigQuadPx = scatterplot.antialiasing ? (_gdefaultPx + SMOOTH_EDGE_RADIUS) : _gdefaultPx;
+      float _gdesiredQuadPx = (_gdesiredPx > 0.0)
+        ? (scatterplot.antialiasing ? (_gdesiredPx + SMOOTH_EDGE_RADIUS) : _gdesiredPx)
+        : 0.0;
+      _gpuRadiusScale = (_gorigQuadPx > 1e-5) ? (_gdesiredQuadPx / _gorigQuadPx) : 0.0;
     }
   `,
   // Apply the precomputed radius ratio. ScatterplotLayer already scaled

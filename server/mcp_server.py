@@ -284,47 +284,287 @@ def list_extensions() -> list[dict]:
 
 
 @mcp.tool()
-def install_extension(spec: str) -> dict:
-    """Install a GridSight extension into the backend's Python environment.
+def refresh_extension(extension: str = "") -> dict:
+    """Reload an extension's backing data, invalidate cached dataset/geometry
+    metadata, refresh its DuckDB views, and hot-reload open UIs without
+    restarting GridSight.
 
-    `spec` is anything `uv pip install` accepts, or a bundle zip:
-      - a PyPI requirement, e.g. "gridsight-gat"
-      - a git requirement, e.g. "gridsight-gat @ git+https://github.com/NatLabRockies/GridAnalysisToolkit.git@nlr-gat-v0.1.4#subdirectory=gridsight-ext"
-      - several requirements separated by " ; " (installed in one call)
-      - an absolute path to a .whl, or to a .zip of wheels (GAT's
-        `make gridsight-bundle` output)
-    The new extension loads only after restart_backend()."""
-    import subprocess
-    import sys
-    import tempfile
-    import zipfile
+    Pass ``extension`` (e.g. ``"nlr-flf"``) to refresh one extension, or leave
+    empty to refresh all loaded extensions. Call this right after re-exporting
+    a bundle or finishing a model run.
+    """
+    ext = (extension or "").strip()
+    path = f"/api/extensions/{ext}/refresh" if ext else "/api/extensions/refresh"
+    r = _call("post", path)
+    r.raise_for_status()
+    return r.json()
 
-    uv = _uv_binary()
-    if not uv:
-        return {"ok": False, "error": "uv not found; set GRIDSIGHT_UV"}
-    spec = spec.strip()
-    args: list[str] = []
-    if spec.lower().endswith(".zip"):
-        tmp = tempfile.mkdtemp(prefix="gridsight-bundle-")
-        with zipfile.ZipFile(spec) as z:
-            for name in z.namelist():
-                if name.lower().endswith(".whl"):
-                    args.append(z.extract(name, tmp))
-        if not args:
-            return {"ok": False, "error": f"no wheels in {spec}"}
-    else:
-        args = [part.strip() for part in spec.split(" ; ") if part.strip()]
-    proc = subprocess.run(
-        [uv, "pip", "install", "--python", sys.executable, *args],
-        capture_output=True, text=True,
+
+@mcp.tool()
+def list_available_plugins(kind: str = "") -> dict:
+    """List available and installed GridSight plugins (both managed binary tools
+    like 'torc' and Python extensions like 'gat', 'nlr-flf', 'seds', plus any
+    3rd-party plugins in the catalog)."""
+    params = {"kind": kind} if kind else None
+    r = _call("get", "/api/plugins", params=params)
+    r.raise_for_status()
+    return r.json()
+
+
+@mcp.tool()
+def install_plugin(plugin: str, version: str = "latest") -> dict:
+    """Install any GridSight plugin by catalog name (e.g. 'torc', 'gat',
+    'nlr-flf') or arbitrary 3rd-party pip/git/wheel/zip spec.
+
+    Managed binary plugins like 'torc' are usable immediately without restart.
+    Python extensions require calling restart_backend() after install."""
+    r = _call(
+        "post",
+        "/api/plugins/install",
+        json={"plugin": plugin, "version": version, "background": False},
+        timeout=300.0,
     )
-    return {
-        "ok": proc.returncode == 0,
-        "installed": args,
-        "stdout": proc.stdout[-3000:],
-        "stderr": proc.stderr[-3000:],
-        "next": "call restart_backend() so the backend loads the extension",
-    }
+    r.raise_for_status()
+    return r.json()
+
+
+@mcp.tool()
+def get_compute_status() -> dict:
+    """Check whether Torc is installed, whether local torc-server is running,
+    and list configured Compute Targets (e.g. 'local', 'gila')."""
+    r = _call("get", "/api/compute/torc/status")
+    r.raise_for_status()
+    return r.json()
+
+
+@mcp.tool()
+def start_local_torc() -> dict:
+    """Start GridSight's managed local torc-server instance (headless
+    counterpart to 'Start Local Server')."""
+    r = _call("post", "/api/compute/torc/start", timeout=30.0)
+    r.raise_for_status()
+    return r.json()
+
+
+@mcp.tool()
+def stop_local_torc() -> dict:
+    """Stop GridSight's managed local torc-server instance (headless
+    counterpart to 'Stop Local Server')."""
+    r = _call("post", "/api/compute/torc/stop", timeout=30.0)
+    r.raise_for_status()
+    return r.json()
+
+
+@mcp.tool()
+def upsert_compute_target(
+    name: str,
+    kind: str = "remote_torc",
+    torc_url: str = "",
+    work_dir: str = "",
+    hpc_profile: str = "",
+    options: dict[str, Any] | None = None,
+) -> dict:
+    """Create or update a Compute Target (e.g. 'gila' HPC Slurm target) so
+    workflows can be submitted to local or remote torc-server instances."""
+    r = _call(
+        "post",
+        "/api/compute/targets",
+        json={
+            "name": name,
+            "kind": kind,
+            "torc_url": torc_url,
+            "work_dir": work_dir,
+            "hpc_profile": hpc_profile or None,
+            "options": options or {},
+        },
+    )
+    r.raise_for_status()
+    return r.json()
+
+
+@mcp.tool()
+def delete_compute_target(name: str) -> dict:
+    """Remove a non-builtin Compute Target (e.g. a remote HPC host)."""
+    r = _call("delete", f"/api/compute/targets/{name}")
+    r.raise_for_status()
+    return r.json()
+
+
+@mcp.tool()
+def set_project_hpc_account(
+    target: str,
+    project: str,
+    slurm_account: str = "",
+) -> dict:
+    """Assign (or clear when empty) a project-specific Slurm/HPC allocation account
+    on a configured Compute Target (e.g. 'gila'). Overrides the target's default
+    slurm_account whenever workflows are submitted for that project."""
+    if slurm_account.strip():
+        r = _call(
+            "put",
+            f"/api/compute/targets/{target}/project-accounts/{project}",
+            json={"slurm_account": slurm_account.strip()},
+        )
+    else:
+        r = _call("delete", f"/api/compute/targets/{target}/project-accounts/{project}")
+    r.raise_for_status()
+    return r.json()
+
+
+@mcp.tool()
+def test_compute_target(name: str = "local") -> dict:
+    """Test connectivity to a Compute Target (Torc REST API + optional SSH/Slurm
+    check for HPC targets such as GILA)."""
+    r = _call("post", f"/api/compute/targets/{name}/test", timeout=20.0)
+    r.raise_for_status()
+    return r.json()
+
+
+@mcp.tool()
+def sync_workflow_artifacts(run_id: str) -> dict:
+    """Pull compact Parquet/GeoJSON/JSON bundles from a remote/HPC workflow run
+    into local GridSight storage and hot-reload the extension and DuckDB views."""
+    r = _call("post", f"/api/workflows/runs/{run_id}/sync", timeout=300.0)
+    r.raise_for_status()
+    return r.json()
+
+
+@mcp.tool()
+def list_workflow_templates(extension: str = "") -> dict:
+    """List compute workflow templates declared by installed extensions
+    (including parameter schemas and supported compute targets)."""
+    params = {"extension": extension} if extension else None
+    r = _call("get", "/api/workflows/templates", params=params)
+    r.raise_for_status()
+    return r.json()
+
+
+@mcp.tool()
+def submit_workflow(
+    extension: str,
+    template: str,
+    params: dict[str, Any] | None = None,
+    target: str = "local",
+) -> dict:
+    """Submit an extension compute workflow to Torc (local laptop or remote HPC).
+    On completion, GridSight automatically refreshes the extension and hot-reloads
+    the map. Returns a run record with ``run_id`` and ``torc_workflow_id``."""
+    r = _call(
+        "post",
+        "/api/workflows/submit",
+        json={
+            "extension": extension,
+            "template": template,
+            "params": params or {},
+            "target": target,
+        },
+        timeout=60.0,
+    )
+    r.raise_for_status()
+    return r.json()
+
+
+@mcp.tool()
+def list_workflow_runs(limit: int = 20) -> dict:
+    """List recent GridSight workflow runs executed via Torc."""
+    r = _call("get", "/api/workflows/runs", params={"limit": limit})
+    r.raise_for_status()
+    return r.json()
+
+
+@mcp.tool()
+def get_workflow_run(run_id: str) -> dict:
+    """Inspect a workflow run's status, Torc job states, results, and runner log."""
+    r = _call("get", f"/api/workflows/runs/{run_id}")
+    r.raise_for_status()
+    return r.json()
+
+
+@mcp.tool()
+def wait_for_workflow_run(run_id: str, timeout_seconds: float = 300.0) -> dict:
+    """Wait until a Torc workflow run completes (and GridSight hot-reloads its
+    scenario & DuckDB views) or timeout_seconds elapses, then return full run
+    status, jobs, lineage_node_id, and logs."""
+    r = _call(
+        "get",
+        f"/api/workflows/runs/{run_id}/wait",
+        params={"timeout": timeout_seconds},
+        timeout=max(30.0, float(timeout_seconds) + 15.0),
+    )
+    r.raise_for_status()
+    return r.json()
+
+
+@mcp.tool()
+def retry_workflow_run(run_id: str) -> dict:
+    """Reset failed jobs in Torc and resume a previously failed workflow run."""
+    r = _call("post", f"/api/workflows/runs/{run_id}/retry", timeout=60.0)
+    r.raise_for_status()
+    return r.json()
+
+
+@mcp.tool()
+def cancel_workflow_run(run_id: str) -> dict:
+    """Cancel an active workflow run."""
+    r = _call("post", f"/api/workflows/runs/{run_id}/cancel")
+    r.raise_for_status()
+    return r.json()
+
+
+@mcp.tool()
+def list_extension_domains() -> dict:
+    """List loaded extensions grouped by composable domain (base + contributors) and overlays."""
+    r = _call("get", "/api/extensions/domains")
+    r.raise_for_status()
+    return r.json()
+
+
+@mcp.tool()
+def list_ui_panels(project: str = "", scenario: str = "") -> dict:
+    """List sandboxed UI panels/widgets declared by extensions (Capability.UI_PANELS)."""
+    params = {}
+    if project:
+        params["project"] = project
+    if scenario:
+        params["scenario"] = scenario
+    r = _call("get", "/api/extensions/ui-panels", params=params or None)
+    r.raise_for_status()
+    return r.json()
+
+
+@mcp.tool()
+def list_extension_tools(extension: str = "") -> dict:
+    """List domain-specific tools declared by extensions (Capability.TOOLS)."""
+    params = {"extension": extension} if extension else None
+    r = _call("get", "/api/extensions/tools", params=params)
+    r.raise_for_status()
+    return r.json()
+
+
+@mcp.tool()
+def call_extension_tool(
+    extension: str,
+    tool: str,
+    arguments: dict[str, Any] | None = None,
+) -> dict:
+    """Invoke a domain tool declared by an extension via Capability.TOOLS."""
+    r = _call(
+        "post",
+        f"/api/extensions/{extension}/tools/{tool}",
+        json={"arguments": arguments or {}},
+        timeout=60.0,
+    )
+    r.raise_for_status()
+    return r.json()
+
+
+@mcp.tool()
+def install_extension(spec: str) -> dict:
+    """Backwards-compatible alias for ``install_plugin(spec)``.
+
+    Accepts a catalog plugin name (e.g. "torc", "gat", "nlr-flf") or any
+    `uv pip install` requirement, git URL, .whl, or wheel bundle .zip."""
+    return install_plugin(spec)
 
 
 @mcp.tool()
@@ -992,14 +1232,73 @@ def set_scenario(project: str, scenario: str) -> str:
 
 
 @mcp.tool()
-def pan_map(latitude: float, longitude: float, zoom: float = 5.0) -> str:
-    """Pan and zoom the GridSight map to specific coordinates.
+def update_map_view(
+    tile_id: str | None = None,
+    camera: dict[str, Any] | None = None,
+    basemap: str | None = None,
+    hidden_basemap_features: list[str] | None = None,
+    visible_basemap_features: list[str] | None = None,
+    layers: dict[str, dict[str, Any]] | None = None,
+) -> dict:
+    """Sparse merge-patch for the main map view or a specific live Compare tile.
+
+    Omitted fields are left untouched (like JS `{ ...current, ...patch }`).
+    Replaces chained pan_map + set_basemap + set_layer_visibility + set_layer_options
+    calls with one atomic update.
+
+    Args:
+        tile_id: Optional Compare tile_id (e.g. 'tile-2'). Omit for the main map.
+        camera: Optional dict with latitude, longitude, and optional zoom/bearing/pitch.
+        basemap: Optional basemap ID ('dark-matter', 'positron', 'voyager', 'satellite').
+        hidden_basemap_features: Optional declarative list of basemap categories to hide
+            (roads_major, roads_minor, water, waterways, labels; aliases 'streets'/'highways').
+        visible_basemap_features: Inverse of hidden_basemap_features (show only listed).
+        layers: Optional sparse map of layer key ('generators', 'transmission', or numeric ID)
+            to partial options (e.g. {'generators': {'visible': True, 'radiusScale': 1.8}}).
+    """
+    from lib.tools import UNIFIED_TOOLS
+
+    args: dict[str, Any] = {}
+    if tile_id is not None:
+        args["tile_id"] = tile_id
+    if camera is not None:
+        args["camera"] = camera
+    if basemap is not None:
+        args["basemap"] = basemap
+    if hidden_basemap_features is not None:
+        args["hidden_basemap_features"] = hidden_basemap_features
+    if visible_basemap_features is not None:
+        args["visible_basemap_features"] = visible_basemap_features
+    if layers is not None:
+        args["layers"] = layers
+    raw = UNIFIED_TOOLS.dispatch(
+        "update_map_view",
+        args,
+        {"inject_bus": lambda ch, payload: _inject(ch, payload)},
+        surface="mcp",
+    )
+    return json.loads(raw)
+
+
+@mcp.tool()
+def pan_map(
+    latitude: float,
+    longitude: float,
+    zoom: float = 5.0,
+    tile_id: str | None = None,
+) -> str:
+    """Pan and zoom the GridSight map (or a specific Compare tile) to coordinates.
 
     Args:
         latitude: Target latitude in decimal degrees (e.g. 39.5 for center of US)
         longitude: Target longitude in decimal degrees (e.g. -98.0 for center of US)
         zoom: Map zoom level — 2=continent, 4=country, 6=multi-state, 8=state, 12=city
+        tile_id: Optional Compare tile_id to pan/zoom independently in-place
+            (switches that tile's cameraLink to 'independent').
     """
+    if tile_id:
+        from lib.tools.tile_routing import build_tile_pan_payload
+        return _inject("mcp", build_tile_pan_payload(tile_id, latitude, longitude, zoom))
     return _inject("viewport", {
         "latitude": latitude,
         "longitude": longitude,
@@ -1008,21 +1307,42 @@ def pan_map(latitude: float, longitude: float, zoom: float = 5.0) -> str:
 
 
 @mcp.tool()
-def set_basemap(basemap: str) -> str:
-    """Change the GridSight map's base layer (background tiles).
+def set_basemap(
+    basemap: str | None = None,
+    hidden_features: list[str] | None = None,
+    tile_id: str | None = None,
+) -> str:
+    """Change the map's base layer and/or vector basemap feature visibility.
 
-    Canonical schema lives in lib/ai/tool_catalog.py (shared with the web chat);
-    this injects the same 'set-basemap' bus payload the in-app assistant uses.
+    Works identically on the main single-scenario map (tile_id=None) or routed
+    live to an individual Compare tile (tile_id="<tile_id>").
 
     Args:
-        basemap: One of 'dark-matter' (dark, minimal — default), 'positron'
-            (light, minimal), 'voyager' (light with more detail), or 'satellite'
-            (Esri aerial imagery). Use 'satellite' for aerial/photographic context.
+        basemap: Optional — one of 'dark-matter' (dark, minimal — default),
+            'positron' (light, minimal), 'voyager' (light with more detail),
+            or 'satellite' (Esri aerial imagery).
+        hidden_features: Optional list of vector basemap feature categories to
+            hide: any subset of ['roads_major', 'roads_minor', 'water',
+            'waterways', 'labels'] (aliases 'streets'/'highways' also accepted).
+            Pass [] to show all features.
+        tile_id: Optional Compare tile_id to update in-place without affecting
+            other tiles.
     """
-    valid = ("dark-matter", "positron", "voyager", "satellite")
-    if basemap not in valid:
-        return f"Unknown basemap '{basemap}'. Valid options: {', '.join(valid)}."
-    return _inject("mcp", {"type": "set-basemap", "basemap": basemap})
+    from lib.tools.tile_routing import (
+        VALID_BASEMAPS,
+        build_tile_basemap_payload,
+        normalize_basemap_features,
+    )
+    if basemap is not None and basemap not in VALID_BASEMAPS:
+        return f"Unknown basemap '{basemap}'. Valid options: {', '.join(VALID_BASEMAPS)}."
+    if tile_id:
+        return _inject("mcp", build_tile_basemap_payload(tile_id, basemap, hidden_features))
+    payload: dict[str, Any] = {"type": "set-basemap"}
+    if basemap is not None:
+        payload["basemap"] = basemap
+    if hidden_features is not None:
+        payload["hiddenFeatures"] = normalize_basemap_features(hidden_features)
+    return _inject("mcp", payload)
 
 
 @mcp.tool()
@@ -1122,15 +1442,29 @@ def open_chart(
 
 
 @mcp.tool()
-def set_layer_visibility(layer_id: str, visible: bool) -> str:
-    """Show or hide a specific map layer in GridSight.
+def set_layer_visibility(
+    layer_id: str,
+    visible: bool,
+    tile_id: str | None = None,
+) -> str:
+    """Show or hide a specific map layer (or a layer on a specific Compare tile).
 
-    Use list_layers() to find valid layer_id values.
+    Use list_layers() to find valid layer_id values. When targeting a Compare
+    tile via `tile_id`, pass 'generators'/'GeneratorLayer' or
+    'transmission'/'TransmissionLayer'.
 
     Args:
-        layer_id: Layer identifier from list_layers()
+        layer_id: Layer identifier from list_layers(), or 'generators' / 'transmission'
         visible:  True to show the layer, False to hide it
+        tile_id:  Optional Compare tile_id to update in-place
     """
+    if tile_id:
+        from lib.tools.tile_routing import build_tile_layer_visibility_payload
+
+        payload = build_tile_layer_visibility_payload(tile_id, layer_id, visible)
+        if payload is None:
+            return f"Unknown tile layer '{layer_id}'. Use 'generators' or 'transmission'."
+        return _inject("mcp", payload)
     # Use the merge-safe 'mcp' command, NOT the 'layers:visibility' sync
     # channel: that channel REPLACES the whole visibility map, so a
     # single-entry payload would hide every other layer.
@@ -1444,14 +1778,23 @@ def set_visible_layers(layer_ids: list[int]) -> Any:
     return _layer_tool("set_visible_layers", dict(layer_ids=layer_ids))
 
 @mcp.tool()
-def set_layer_options(layer_id: int, options: dict) -> str:
+def set_layer_options(
+    layer_id: int | str,
+    options: dict,
+    tile_id: str | None = None,
+) -> str:
     """Set display options on a layer (merged into its local style), live.
+
+    Works on the main single-scenario map (tile_id=None) OR routed live to a
+    specific Compare tile (tile_id="<tile_id>", where layer_id can be a numeric
+    layer ID or 'GeneratorLayer' / 'TransmissionLayer' / 'generators' / 'transmission').
 
     Common keys (all optional):
       Any layer:     opacity (0-1), filled, stroked, staticFillColor /
                      staticLineColor ([r,g,b,a] or '#rrggbb'), legendLabel
                      (adds a one-swatch legend entry for a single-color layer),
-                     lineWidthMinPixels, lineWidthMaxPixels, lineWidthUnits.
+                     lineWidthScale, lineWidthMinPixels, lineWidthMaxPixels,
+                     lineWidthUnits.
       GeneratorLayer: generationVisible, capacityVisible, curtailmentVisible,
                      capacityProperty (e.g. 'nameplate_mw'), capacitySource
                      'availability' (default: hourly available MW, so solar
@@ -1464,10 +1807,14 @@ def set_layer_options(layer_id: int, options: dict) -> str:
                      or staticLineColor), colorProperty (e.g. 'voltage_kv'),
                      categoryColors ({value: '#rrggbb'}), capacityWidthFactor.
     Check the result with capture_view()."""
-    opts = dict(options or {})
-    for k, v in list(opts.items()):
-        if isinstance(v, str) and k.endswith("Color") and v.startswith("#") and len(v) == 7:
-            opts[k] = [int(v[1:3], 16), int(v[3:5], 16), int(v[5:7], 16), 220]
+    from lib.tools.tile_routing import (
+        build_tile_layer_options_payload,
+        normalize_color_options,
+    )
+
+    if tile_id:
+        return _inject("mcp", build_tile_layer_options_payload(tile_id, layer_id, options))
+    opts = normalize_color_options(options)
     return _inject("mcp", {"type": "set-layer-geo-mapping", "layerId": layer_id, "style": opts})
 
 
@@ -1710,27 +2057,23 @@ def save_memory(
     content: dict,
     memory_type: str = "insight",
     tags: list[str] | None = None,
+    project: str = "",
 ) -> str:
     """Save a reusable artifact (a SQL query, chart spec, or insight) to GridSight's
     memory so future agent sessions can find and reuse it.
 
-    Use this to record what worked — e.g. a SQL query that produced a good chart,
-    or an analytical insight — with searchable tags.
-
-    Args:
-        name:        Short descriptive name
-        description: What it is and when to reuse it
-        content:     The artifact payload, e.g. {"sql": "SELECT ..."} or {"note": "..."}
-        memory_type: "chart" | "query" | "insight" | "perspective_ref" | "story_ref"
-        tags:        Tags for later search (e.g. ["texas", "electricity", "trend"])
+    Pass ``project`` to partition the memory strictly inside that project's
+    ``project_context/memory.json`` so it never leaks into other projects.
     """
-    body = {
+    body: dict[str, Any] = {
         "name": name,
         "description": description,
         "memory_type": memory_type,
         "content": content,
         "tags": tags or [],
     }
+    if project:
+        body["project"] = project
     r = _call("post", "/api/memory", json=body)
     r.raise_for_status()
     data = r.json()
@@ -1740,24 +2083,246 @@ def save_memory(
 
 
 @mcp.tool()
-def search_memory(query: str, memory_type: str = "", limit: int = 10) -> list[dict]:
+def search_memory(
+    query: str = "",
+    memory_type: str = "",
+    project: str = "",
+    limit: int = 10,
+) -> list[dict]:
     """Search GridSight's memory for previously saved artifacts (queries, charts,
-    insights) — call this to reuse approaches that worked in earlier sessions.
-
-    Args:
-        query:       Text to match against names, descriptions, and tags
-        memory_type: Optional filter — "chart" | "query" | "insight" | etc.
-        limit:       Max results (default 10)
+    insights). Pass ``project`` to search strictly within that project's isolated memory.
     """
     params: dict = {"query": query, "limit": limit}
     if memory_type:
         params["memory_type"] = memory_type
+    if project:
+        params["project"] = project
     r = _call("get", "/api/memory/search", params=params)
     r.raise_for_status()
     data = r.json()
     if isinstance(data, dict) and "error" in data:
         return [{"error": data["error"]}]
     return data if isinstance(data, list) else [data]
+
+
+@mcp.tool()
+def get_project_context(project: str, include_memory: bool = True) -> dict:
+    """Return a project's isolated ``project_context/`` brief (PROJECT.md),
+    available scripts/, sql/, skills/ files, and project-scoped memories."""
+    r = _call(
+        "get",
+        f"/api/projects/{project}/context",
+        params={"include_memory": str(include_memory).lower()},
+    )
+    r.raise_for_status()
+    return r.json()
+
+
+@mcp.tool()
+def read_project_context_file(
+    project: str,
+    category: str = "brief",
+    filename: str = "PROJECT.md",
+) -> dict:
+    """Read a file inside a project's isolated ``project_context/`` directory
+    (category: 'brief' | 'scripts' | 'sql' | 'skills')."""
+    r = _call(
+        "get",
+        f"/api/projects/{project}/context/file",
+        params={"category": category, "filename": filename},
+    )
+    r.raise_for_status()
+    return r.json()
+
+
+@mcp.tool()
+def write_project_context_file(
+    project: str,
+    category: str,
+    filename: str,
+    content: str,
+) -> dict:
+    """Create or update PROJECT.md or a file inside scripts/, sql/, or skills/
+    for a specific project."""
+    r = _call(
+        "put",
+        f"/api/projects/{project}/context/file",
+        json={"category": category, "filename": filename, "content": content},
+    )
+    r.raise_for_status()
+    return r.json()
+
+
+@mcp.tool()
+def link_project_workspace(project: str, path: str) -> dict:
+    """Link a GridSight project slug to an external GitHub/GHE repo's
+    ``project_context/`` directory so teammates and agents share context via Git."""
+    r = _call(
+        "post",
+        f"/api/projects/{project}/context/link",
+        json={"path": path},
+    )
+    r.raise_for_status()
+    return r.json()
+
+
+@mcp.tool()
+def detect_stress_windows(project: str, scenario: str) -> dict:
+    """Auto-detect Sunday–Saturday stress weeks (peak load, min net load, peak VRE
+    curtailment, peak transmission congestion) for a scenario in DuckDB."""
+    r = _call("get", f"/api/compare/windows/{project}/{scenario}")
+    r.raise_for_status()
+    return r.json()
+
+
+@mcp.tool()
+def get_comparison_scorecard(
+    slots: list[dict],
+    baseline_slot_id: str | None = None,
+) -> dict:
+    """Compute an N-way Bulk PCM KPI Scorecard across multiple ScenarioSlice slots
+    (each with project, scenario, optional window_preset/start_ts/end_ts/label)
+    plus signed deltas vs. the baseline slot."""
+    r = _call(
+        "post",
+        "/api/compare/scorecard",
+        json={"slots": slots, "baseline_slot_id": baseline_slot_id},
+    )
+    r.raise_for_status()
+    return r.json()
+
+
+@mcp.tool()
+def get_comparison_delta(
+    baseline: dict,
+    target: dict,
+    layer_kind: str = "generators",
+    metric: str | None = None,
+    alignment: str = "summary",
+    agg_mode: str = "mean",
+    step_index: int = 0,
+) -> dict:
+    """Compute Union-Topology spatial deltas (Target B − Baseline A) with
+    common/added/retired lifecycle flags and normalized |Δ| for Alpha-Emphasis
+    Dimming or diverging colormaps."""
+    r = _call(
+        "post",
+        "/api/compare/delta",
+        json={
+            "baseline": baseline,
+            "target": target,
+            "layer_kind": layer_kind,
+            "metric": metric,
+            "alignment": alignment,
+            "agg_mode": agg_mode,
+            "step_index": step_index,
+        },
+    )
+    r.raise_for_status()
+    return r.json()
+
+
+@mcp.tool()
+def get_comparison_entity_series(
+    slots: list[dict],
+    entity_id: str,
+    table_name: str = "generation",
+    alignment: str = "sun_sat_window",
+    baseline_slot_id: str | None = None,
+) -> dict:
+    """Return N-slot aligned timeseries + B − A residual traces for a specific
+    generator, transmission line, or asset across comparison slices."""
+    r = _call(
+        "post",
+        "/api/compare/entity-series",
+        json={
+            "slots": slots,
+            "entity_id": entity_id,
+            "table_name": table_name,
+            "alignment": alignment,
+            "baseline_slot_id": baseline_slot_id,
+        },
+    )
+    r.raise_for_status()
+    return r.json()
+
+
+def _hydrate_compare_tiles_from_perspectives(
+    slots: list[dict] | None,
+    tiles: list[dict] | None,
+) -> tuple[list[dict], list[dict] | None]:
+    """Delegate Perspective -> Tile hydration to the unified `lib.tools.compare_tools` module."""
+    from lib.tools.compare_tools import hydrate_compare_tiles_from_perspectives
+
+    return hydrate_compare_tiles_from_perspectives(
+        slots,
+        tiles,
+        lambda pid: _api("GET", f"/api/perspectives/{int(pid)}"),
+    )
+
+
+@mcp.tool()
+def configure_compare_tiles(
+    slots: list[dict] | None = None,
+    tiles: list[dict] | None = None,
+    layout_mode: str = "grid",
+    grid_preset: str = "hero_left",
+    tile_tree: dict | None = None,
+    baseline_slot_id: str | None = None,
+    alignment: str = "summary",
+    agg_mode: str = "mean",
+    step_index: int = 0,
+    delta_flavor: str = "alpha_emphasis",
+    alpha_floor: int = 28,
+    gen_metric: str = "generation",
+    tx_metric: str = "loading_pct",
+    show_generators: bool = True,
+    show_transmission: bool = True,
+    scorecard_open: bool = False,
+) -> str:
+    """Open and configure the Cross-Scenario Comparison / Multi-Tile workspace live.
+
+    A saved Perspective is equivalent to a styled tile: configure any single
+    scenario using the standard tools (set_scenario, set_basemap, pan_map,
+    set_layer_options, save_view), then route its `perspective_id` directly to
+    a tile here. You can also patch any live tile in-place afterward by passing
+    `tile_id` to set_basemap / pan_map / set_layer_options / set_layer_visibility.
+
+    Args:
+        slots: Optional list of ScenarioSlice dicts (auto-populated from
+            perspectives if omitted):
+            [{"slot_id": "s1", "project": "CATS-TEST", "scenario": "weather-2019-opflow",
+              "label": "2019 OpFlow", "window_preset": "full"}, ...]
+        tiles: Optional list of per-tile configs. Each entry may reference a
+            saved Perspective directly (`{"tile_id": "la", "perspective_id": 14}`)
+            or a `slot_id` with comparison-specific overrides (`renderMode`,
+            `cameraLink`, `deltaFlavor`, `genRadiusMult`, `txWidthMult`, etc.).
+        layout_mode: "grid" | "delta" | "swipe"
+        grid_preset: "hero_left" | "hero_top" | "even"
+        tile_tree: Optional custom BSP split tree ({type:"split", direction:"row"|"col",
+            ratio:0.65, first:..., second:...} or {type:"leaf", slotId:"<tile_id>"}).
+    """
+    resolved_slots, resolved_tiles = _hydrate_compare_tiles_from_perspectives(slots, tiles)
+    cfg: dict[str, Any] = {
+        "version": 1,
+        "layoutMode": layout_mode,
+        "gridPreset": grid_preset,
+        "tileTree": tile_tree,
+        "slots": resolved_slots,
+        "tiles": resolved_tiles,
+        "baselineSlotId": baseline_slot_id or (resolved_slots[0].get("slot_id") if resolved_slots else None),
+        "alignment": alignment,
+        "aggMode": agg_mode,
+        "stepIndex": step_index,
+        "deltaFlavor": delta_flavor,
+        "alphaFloor": alpha_floor,
+        "genMetric": gen_metric,
+        "txMetric": tx_metric,
+        "showGenerators": show_generators,
+        "showTransmission": show_transmission,
+        "scorecardOpen": scorecard_open,
+    }
+    return _inject("mcp", {"type": "configure-compare", "active": True, "config": cfg})
 
 
 if __name__ == "__main__":

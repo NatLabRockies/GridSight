@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum
+from typing import Any
 
 
 class Capability(str, Enum):
@@ -20,6 +21,27 @@ class Capability(str, Enum):
     INPUT_CONTROLS = "input_controls"
     FILE_UPLOAD = "file_upload"
     GRAPH_PROVIDER = "graph_provider"
+    WORKFLOWS = "workflows"
+    TOOLS = "tools"
+    UI_PANELS = "ui_panels"
+
+
+@dataclass
+class ExtensionCredentialSpec:
+    """Declares an environment variable or secret credential required by an extension.
+
+    GridSight core stores ``secret=True`` values in the OS Keychain (macOS Keychain
+    with a ``0600`` local file fallback on headless Linux/CI) and injects them into
+    ``ExtensionContext.config["credentials"]`` at startup and on refresh.
+    """
+
+    env_var: str                 # e.g. "EPUD_MDM_PASSWORD", "MAPBOX_ACCESS_TOKEN"
+    label: str                   # human-readable label for Settings UI
+    secret: bool = True          # True -> Keychain + masked input; False -> plain config
+    required: bool = True
+    description: str = ""
+    placeholder: str = ""
+    default: str | None = None
 
 
 @dataclass
@@ -33,6 +55,20 @@ class ExtensionManifest:
     capabilities: list[Capability] = field(default_factory=list)
     icon: str | None = None              # Material Icon name (e.g. "bolt") or URL
     min_gridsight_version: str | None = None
+    # Composable domain model:
+    # - domain: declares this extension as a base domain provider (e.g. "distribution", "bulk")
+    # - contributes_to_domain: attaches this extension's layers/tools/workflows/UI panels into
+    #   a shared domain workspace without requiring GridSight core changes
+    # - scope: "project" (default) or "overlay" (contextual layer usable over any project)
+    domain: str | None = None
+    contributes_to_domain: str | None = None
+    scope: str = "project"
+    credentials: list[ExtensionCredentialSpec] = field(default_factory=list)
+    # Default chart theme / styling applied to all ChartSpecs from this extension
+    # (e.g. {"series_colors": {...}, "series_styles": {...}}). Individual
+    # ChartSpecs or Story widgets can override specific keys without clobbering
+    # the rest of the palette.
+    chart_theme: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -55,6 +91,25 @@ class ExtensionScenario:
     description: str = ""
     tags: list[str] = field(default_factory=list)
     parent_scenario_name: str | None = None  # references another ExtensionScenario.name for hierarchy
+
+
+@dataclass
+class ExtensionSystem:
+    """A loadable physical power-system model inside a Project (or System Library).
+
+    Represents the canonical physical assets (generators, lines, buses, shared
+    palette) that can be inspected statically BEFORE running any scenario, and
+    onto which weather/profile prep scenarios and solved PCM runs attach.
+    """
+
+    name: str
+    display_name: str
+    project_name: str
+    description: str = ""
+    base_scenario: str = ""      # static System-only inspection view
+    qa_status: str = "verified"  # "verified" | "draft" | "warning"
+    summary: dict[str, Any] = field(default_factory=dict)
+    scenarios: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass
@@ -99,6 +154,7 @@ class DatasetTimeInfo:
     end: str = ""                                   # last timestamp (ISO 8601)
     total_rows: int = 0                             # sum of all row_counts
     resolution_seconds: int | None = None           # uniform step size if known (e.g. 3600 for hourly)
+    timezone: str | None = None                     # IANA zone or "UTC" (None = wall-clock local)
 
 
 @dataclass
@@ -361,3 +417,97 @@ class PreviewResult:
     success: bool
     data: dict = field(default_factory=dict)
     error: str = ""
+
+
+# -- Compute workflows (Torc) & extension-defined agent tools ----------------
+
+
+@dataclass
+class ComputeTarget:
+    """Execution target passed to ``build_workflow()``.
+
+    Abstracts local laptop execution (``kind="local"``) and remote/HPC Torc
+    servers (e.g. GILA HPC with Slurm) behind one descriptor so extensions can
+    emit the right paths, environments, and resource requirements.
+    """
+
+    name: str                              # e.g. "local", "gila"
+    kind: str = "local"                    # "local" | "remote_torc" | "slurm"
+    torc_url: str = ""                     # e.g. "http://127.0.0.1:8080/torc-service/v1"
+    work_dir: str = ""                     # scratch/run directory on target
+    hpc_profile: str | None = None         # optional Torc HPC profile name
+    options: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class WorkflowParameter:
+    """Single user/agent-configurable parameter for a ``WorkflowTemplate``."""
+
+    name: str
+    label: str
+    type: str = "string"                   # "string" | "integer" | "number" | "boolean" | "select" | "path"
+    default: Any = None
+    description: str = ""
+    required: bool = False
+    options: list[str] = field(default_factory=list)
+
+
+@dataclass
+class WorkflowTemplate:
+    """Declarative compute workflow offered by an extension.
+
+    GridSight renders a parameter form in the Runs panel and exposes the
+    template to MCP and the built-in AI harness automatically.
+    """
+
+    name: str                              # unique within extension
+    display_name: str
+    description: str = ""
+    parameters: list[WorkflowParameter] = field(default_factory=list)
+    supported_targets: list[str] = field(default_factory=lambda: ["local"])
+    tags: list[str] = field(default_factory=list)
+
+
+@dataclass
+class WorkflowBuildResult:
+    """Torc workflow specification built by an extension for one run."""
+
+    workflow_name: str
+    torc_spec: dict[str, Any]              # Torc YAML/JSON workflow spec dict
+    output_dir: str = ""                   # expected output/bundle path
+    target_project: str | None = None      # GridSight project to refresh/focus
+    target_scenario: str | None = None     # GridSight scenario to refresh/focus
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class ExtensionToolSpec:
+    """Domain tool declared by an extension for MCP and the built-in AI harness."""
+
+    name: str                              # short machine name within extension
+    description: str
+    parameters: dict[str, Any] = field(
+        default_factory=lambda: {"type": "object", "properties": {}}
+    )
+    read_only: bool = True
+
+
+@dataclass
+class UIPanelSpec:
+    """Sandboxed external UI widget/panel contributed by an extension.
+
+    GridSight hosts the panel's HTML inside a sandboxed ``<iframe>`` and
+    communicates via a standardized ``postMessage`` bridge (``gridsight:context``,
+    ``gridsight:flyTo``, ``gridsight:selectEntity``, ``gridsight:callTool``).
+    """
+
+    name: str                              # unique within extension, e.g. "straight_line_diagram"
+    display_name: str                      # e.g. "Straight-Line Diagram"
+    description: str = ""
+    icon: str | None = None                # Material Icon name, e.g. "account_tree"
+    placement: str = "floating"            # "floating" | "drawer" | "modal" | "dock_bottom"
+    default_width: int = 760
+    default_height: int = 440
+    requires_scenario: bool = True
+    requires_selection: bool = False
+    supported_entity_types: list[str] = field(default_factory=list)

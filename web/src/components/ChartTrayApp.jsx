@@ -35,6 +35,8 @@ import ChartFrame from './charts/ChartFrame.jsx';
 import { PANEL_REGISTRY, getPanelDef } from '../lib/panelRegistry.jsx';
 import { fetchGuestMe, fetchGuestWsTicket } from '../lib/loaders.js';
 
+const CompareEntityChart = lazy(() => import('./compare/CompareEntityChart.jsx'));
+
 // Permission tiers map to which registered panel keys are mounted in
 // control mode. Operators (no guest cookie) get every panel; guests are
 // filtered by tier. The 'full' tier is intentionally identical to the
@@ -422,6 +424,10 @@ export default function ChartTrayApp({ mode = 'chartTray' }) {
   const [syncSettingsOpen, setSyncSettingsOpen] = useState(false);
 
   const candidateTitleFor = (entry) => {
+    if (entry.kind === 'compare-entity') {
+      const c = entry.compare || {};
+      return c.entity?.properties?.name || c.entity?.entity_id || 'Compare Entity';
+    }
     if (entry.kind === 'builtin-ts') {
       const b = entry.builtin || {};
       return `${b.label || 'Timeseries'} — ${b.entityId}`;
@@ -537,6 +543,32 @@ export default function ChartTrayApp({ mode = 'chartTray' }) {
         </ChartFrame>
       );
     }
+    if (entry.kind === 'compare-entity') {
+      const c = entry.compare || {};
+      const title = c.entity?.properties?.name || c.entity?.entity_id || 'Compare Entity';
+      return (
+        <ChartFrame
+          key={entry.key}
+          frameKey={entry.key}
+          title={title}
+          anchorMode={entry.anchorMode}
+          onAnchorModeChange={(mode) => setScenarioChartAnchor(entry.key, mode)}
+          onClose={() => closeScenarioChart(entry.key)}
+          onTransfer={(targetTabId, mode) => transferScenarioChart(entry.key, targetTabId, mode)}
+          initialFloatPosition={{ x: 120 + i * 30, y: 80 + i * 30 }}
+          initialFloatSize={{ w: 720, h: 380 }}
+        >
+          <Suspense fallback={null}>
+            <CompareEntityChart
+              entity={c.entity}
+              slots={c.slots}
+              baselineSlotId={c.baselineSlotId}
+              alignment={c.alignment}
+            />
+          </Suspense>
+        </ChartFrame>
+      );
+    }
     if (entry.kind === 'builtin-ts') {
       const b = entry.builtin;
       return (
@@ -571,7 +603,7 @@ export default function ChartTrayApp({ mode = 'chartTray' }) {
         mirrored={!!mirrorState[entry.key]}
         onMirrorToggle={(next) => handleMirrorToggle(entry.key, next)}
         combineCandidates={openScenarioCharts
-          .filter((e) => e.key !== entry.key && e.kind !== 'builtin-ts' && e.kind !== 'panel')
+          .filter((e) => e.key !== entry.key && e.kind !== 'builtin-ts' && e.kind !== 'panel' && e.kind !== 'compare-entity')
           .map((e) => ({ key: e.key, title: candidateTitleFor(e) }))}
         onCombine={(sourceKey) => combineScenarioCharts(entry.key, sourceKey)}
         onSplit={(chartIndex) => splitScenarioChart(entry.key, chartIndex)}

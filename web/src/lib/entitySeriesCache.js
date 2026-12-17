@@ -23,6 +23,7 @@
  */
 
 import { fetchEntitySeriesWindow } from './loaders.js';
+import { readColumnUnitMetadata } from './unitArrow.js';
 
 /** Width of a cache bucket in hours. 24 h matches the underlying
  * Parquet partition granularity so a typical chunk fetch maps to one
@@ -86,17 +87,32 @@ async function _fetchRun(datasetId, entityId, startMs, endMs) {
   // Distribute rows into per-chunk buckets.
   const tsCol = table.getChild('timestamp');
   const valCol = table.getChild('value');
+  const unitMeta = readColumnUnitMetadata(table, 'value');
+  const unit = unitMeta?.unit ?? null;
   const buckets = new Map();
   for (let c = startMs; c <= endMs; c += CHUNK_MS) {
-    buckets.set(c, { timestamps: [], values: [] });
+    buckets.set(c, { timestamps: [], values: [], unit });
   }
   const n = table.numRows;
   for (let i = 0; i < n; i++) {
     const tRaw = tsCol?.get(i);
     if (tRaw == null) continue;
-    const tStr = String(tRaw);
-    const tMs = Date.parse(tStr);
-    if (Number.isNaN(tMs)) continue;
+    let tMs;
+    let tStr;
+    if (typeof tRaw === 'number' && Number.isFinite(tRaw)) {
+      tMs = tRaw;
+      tStr = new Date(tRaw).toISOString();
+    } else if (typeof tRaw === 'bigint') {
+      tMs = Number(tRaw);
+      tStr = new Date(tMs).toISOString();
+    } else if (tRaw instanceof Date) {
+      tMs = tRaw.getTime();
+      tStr = tRaw.toISOString();
+    } else {
+      tStr = String(tRaw);
+      tMs = Date.parse(tStr);
+    }
+    if (!Number.isFinite(tMs)) continue;
     const chunkStart = _chunkStartMs(tMs);
     const bucket = buckets.get(chunkStart);
     if (!bucket) continue;
@@ -201,7 +217,9 @@ export async function getEntityWindow(datasetId, entityId, fromMs, toMs) {
   // edges may include points outside the requested range.
   const outTs = [];
   const outVals = [];
+  let unit = null;
   for (const chunk of chunkEntries) {
+    if (!unit && chunk.unit) unit = chunk.unit;
     for (let i = 0; i < chunk.timestamps.length; i++) {
       const tMs = Date.parse(chunk.timestamps[i]);
       if (Number.isNaN(tMs)) continue;
@@ -210,7 +228,7 @@ export async function getEntityWindow(datasetId, entityId, fromMs, toMs) {
       outVals.push(chunk.values[i] == null ? 0 : chunk.values[i]);
     }
   }
-  return { timestamps: outTs, values: outVals };
+  return { timestamps: outTs, values: outVals, unit };
 }
 
 /**

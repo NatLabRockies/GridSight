@@ -54,6 +54,7 @@ export default function StackedAreaScrubberPlotly({
   displayMode = 'full',
   windowSize = 24,
   unit = 'MW',
+  unitConverted = false,
   hiddenCategories = null,
   stackOrder = 'total',
   orderedCategories = null,
@@ -85,7 +86,7 @@ export default function StackedAreaScrubberPlotly({
   const categoryAxis = chartOptions.category_axis || 'category';
   const valueAxis = chartOptions.value_axis || 'value';
   const categoryColors = chartOptions.category_colors || {};
-  const unitDivisor = UNIT_DIVISORS[unit] ?? 1;
+  const unitDivisor = unitConverted ? 1 : (UNIT_DIVISORS[unit] ?? 1);
   const unitDecimals = UNIT_DECIMALS[unit] ?? 2;
   const categoryOrder = chartOptions.category_order;
 

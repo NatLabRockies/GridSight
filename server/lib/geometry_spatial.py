@@ -32,8 +32,9 @@ logger = logging.getLogger("gridsight")
 
 # Extensions ST_Read (GDAL) can open directly. Shapefiles arrive zipped because
 # they are multi-file (.shp/.shx/.dbf/.prj); we unzip and read the inner .shp.
-_SINGLE_FILE_EXTS = {".fgb", ".gpkg", ".geojson", ".json"}
+_SINGLE_FILE_EXTS = {".fgb", ".gpkg", ".geojson", ".json", ".geoparquet", ".parquet"}
 _ZIP_EXTS = {".zip"}
+_GEOPARQUET_EXTS = {".geoparquet", ".parquet"}
 
 # Simplify tolerance (degrees) is halved each zoom level: ~0.06° at z3 (CONUS)
 # down to sub-metre by z14, above which we send full detail. Keeps low-zoom
@@ -60,10 +61,10 @@ def tol_for_zoom(zoom: float) -> float:
 def is_spatial_format(fmt: str | None, filename: str | None) -> bool:
     """Whether an upload should go through spatial ingest rather than being
     served as a whole GeoJSON blob."""
-    if (fmt or "").lower() in {"shapefile", "flatgeobuf", "fgb", "geopackage", "gpkg"}:
+    if (fmt or "").lower() in {"shapefile", "flatgeobuf", "fgb", "geopackage", "gpkg", "geoparquet"}:
         return True
     ext = Path(filename or "").suffix.lower()
-    return ext in (_ZIP_EXTS | {".fgb", ".gpkg"})
+    return ext in (_ZIP_EXTS | {".fgb", ".gpkg", ".geoparquet"})
 
 
 def _ensure_spatial(engine) -> None:
@@ -121,19 +122,47 @@ def ingest(engine, geo_id: int, raw: bytes, filename: str,
         with engine.lock:
             con = engine.conn
             con.execute(f'DROP TABLE IF EXISTS "{table}"')
-            # ST_Transform is skipped when the source is already 4326 (or unknown)
-            # to avoid a needless PROJ round-trip / identity errors.
-            if crs and crs.upper() not in ("EPSG:4326", "OGC:CRS84"):
-                geom_expr = "ST_Transform(geom, ?, 'EPSG:4326', always_xy := true)::GEOMETRY"
-                params = [crs, read_target]
+            ext = Path(read_target).suffix.lower()
+            if ext in _GEOPARQUET_EXTS:
+                # Native GeoParquet ingest: read binary WKB geometry directly via read_parquet()
+                desc = con.execute(f"DESCRIBE SELECT * FROM read_parquet(?)", [read_target]).fetchall()
+                col_types = {r[0]: str(r[1]).upper() for r in desc}
+                gcol = "geometry" if "geometry" in col_types else ("geom" if "geom" in col_types else None)
+                if not gcol:
+                    raise ValueError("GeoParquet file has no 'geometry' or 'geom' column")
+                exclude_cols = [c for c in (gcol, "bbox") if c in col_types]
+                excl_sql = f"EXCLUDE ({', '.join(exclude_cols)})"
+                gtype_raw = col_types[gcol]
+                geom_base = (
+                    f'ST_GeomFromWKB("{gcol}")'
+                    if "BLOB" in gtype_raw or "BINARY" in gtype_raw
+                    else f'"{gcol}"::GEOMETRY'
+                )
+                if crs and crs.upper() not in ("EPSG:4326", "OGC:CRS84"):
+                    geom_expr = f"ST_Transform({geom_base}, ?, 'EPSG:4326', always_xy := true)::GEOMETRY"
+                    params = [crs, read_target]
+                else:
+                    geom_expr = f"{geom_base}::GEOMETRY"
+                    params = [read_target]
+                con.execute(
+                    f'CREATE TABLE "{table}" AS '
+                    f'SELECT * {excl_sql}, {geom_expr} AS geom FROM read_parquet(?)',
+                    params,
+                )
             else:
-                geom_expr = "geom::GEOMETRY"
-                params = [read_target]
-            con.execute(
-                f'CREATE TABLE "{table}" AS '
-                f'SELECT * EXCLUDE (geom), {geom_expr} AS geom FROM ST_Read(?)',
-                params,
-            )
+                # ST_Transform is skipped when the source is already 4326 (or unknown)
+                # to avoid a needless PROJ round-trip / identity errors.
+                if crs and crs.upper() not in ("EPSG:4326", "OGC:CRS84"):
+                    geom_expr = "ST_Transform(geom, ?, 'EPSG:4326', always_xy := true)::GEOMETRY"
+                    params = [crs, read_target]
+                else:
+                    geom_expr = "geom::GEOMETRY"
+                    params = [read_target]
+                con.execute(
+                    f'CREATE TABLE "{table}" AS '
+                    f'SELECT * EXCLUDE (geom), {geom_expr} AS geom FROM ST_Read(?)',
+                    params,
+                )
             try:
                 con.execute(f'CREATE INDEX "idx_{table}" ON "{table}" USING RTREE (geom)')
             except Exception:

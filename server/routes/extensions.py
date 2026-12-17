@@ -2,6 +2,7 @@
 category maps, input/data controls, charts, shaders, icons, scenarios."""
 from __future__ import annotations
 
+import asyncio
 import io
 import logging
 import os
@@ -20,14 +21,16 @@ from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
 import db
+from gridsight.extensions import Capability
 from lib.auth import require_api_key
 from lib.extensions.duckdb_engine import DuckDBEngine
 from lib.extensions.registry import ExtensionRegistry
 from lib.extensions.storage_adapter import ExtensionStorageAdapter
-from lib.internal import sync_extension_data
+from lib.internal import seed_metadata_descriptions, sync_extension_data
 from lib.lineage import LineageManager
 from lib.responses import make_response
 from lib.streaming_multipart import stream_multipart_to_dir
+from lib.sync import sync_manager
 from models.orm import (
     CategoryMap, Dataset, GeometryFile, Layer, LayerDataset, LayerStyleMapping,
     Project, Scenario, User, UserExtensionPref,
@@ -43,16 +46,7 @@ router = APIRouter()
 
 
 def _get_or_create_default_user(session) -> int:
-    user = session.query(User).filter(User.username == "admin").first()
-    if not user:
-        try:
-            user = User(username="admin", display_name="Admin", role="admin")
-            session.add(user)
-            session.flush()
-        except Exception:
-            session.rollback()
-            user = session.query(User).filter(User.username == "admin").first()
-    return user.id
+    return db.get_or_create_default_user(session)
 
 
 def _resolve_icon(registry: ExtensionRegistry, m) -> str | None:
@@ -115,6 +109,12 @@ async def listExtensions(request: Request, session: Session = Depends(db.get_db_
         state = prefs.get(m.name, "enabled")
         if state == "hidden":
             continue
+        ui_panels = []
+        if ext and Capability.UI_PANELS in m.capabilities:
+            try:
+                ui_panels = [asdict(p) for p in ext.list_ui_panels()]
+            except Exception:
+                logger.warning("list_ui_panels failed for %s", m.name)
         result.append({
             "name": m.name,
             "display_name": m.display_name,
@@ -124,8 +124,60 @@ async def listExtensions(request: Request, session: Session = Depends(db.get_db_
             "icon": _resolve_icon(registry, m),
             "projects": projects,
             "state": state,
+            "domain": getattr(m, "domain", None),
+            "contributes_to_domain": getattr(m, "contributes_to_domain", None),
+            "scope": getattr(m, "scope", "project") or "project",
+            "ui_panels": ui_panels,
+            "chart_theme": _resolve_chart_theme(ext, m),
         })
     return make_response(result)
+
+
+@router.get("/api/extensions/domains")
+async def listExtensionDomains(request: Request, _=Depends(require_api_key)):
+    registry: ExtensionRegistry = request.app.state.extension_registry
+    return make_response(registry.list_domains())
+
+
+@router.get("/api/extensions/ui-panels")
+async def listAllUiPanels(
+    request: Request,
+    project: str | None = None,
+    scenario: str | None = None,
+    _=Depends(require_api_key),
+):
+    registry: ExtensionRegistry = request.app.state.extension_registry
+    return make_response({"panels": registry.list_ui_panels(project=project, scenario=scenario)})
+
+
+def _collect_systems(registry: ExtensionRegistry, project: str | None = None) -> list[dict]:
+    systems: list[dict] = []
+    for m in registry.list_manifests():
+        ext = registry.get(m.name)
+        if ext is None or not hasattr(ext, "list_systems"):
+            continue
+        try:
+            for sys_obj in ext.list_systems(project=project):
+                d = asdict(sys_obj)
+                d["extension"] = m.name
+                systems.append(d)
+        except Exception:
+            logger.warning("list_systems failed for %s", m.name)
+    return systems
+
+
+@router.get("/api/systems")
+async def listAllSystems(request: Request, _=Depends(require_api_key)):
+    """List all loadable QA'd physical Systems across enabled extensions."""
+    registry: ExtensionRegistry = request.app.state.extension_registry
+    return make_response({"systems": _collect_systems(registry, project=None)})
+
+
+@router.get("/api/projects/{project}/systems")
+async def listProjectSystems(project: str, request: Request, _=Depends(require_api_key)):
+    """List physical Systems belonging to a specific project."""
+    registry: ExtensionRegistry = request.app.state.extension_registry
+    return make_response({"project": project, "systems": _collect_systems(registry, project=project)})
 
 
 @router.get("/api/extensions/preferences")
@@ -147,6 +199,76 @@ async def getExtensionPreferences(request: Request, session: Session = Depends(d
             "state": prefs.get(m.name, "enabled"),
         })
     return make_response(result)
+
+
+def refresh_extension_runtime(app_state, ext_name: str) -> dict:
+    """Reload one extension's backing data, ORM metadata, and DuckDB views."""
+    registry: ExtensionRegistry = app_state.extension_registry
+    ext = registry.get(ext_name)
+    if ext is None:
+        raise KeyError(ext_name)
+
+    if hasattr(ext, "on_refresh"):
+        ext.on_refresh()
+    elif hasattr(ext, "reload"):
+        ext.reload()
+
+    sync_extension_data(registry, extension_name=ext_name)
+
+    manifest = registry.get_manifest(ext_name)
+    if manifest and Capability.DUCKDB_TABLES in manifest.capabilities:
+        engine: DuckDBEngine = app_state.duckdb_engine
+        engine.refresh_extension(ext_name, ext)
+
+    seed_metadata_descriptions(registry, extension_name=ext_name)
+
+    projects = [
+        {
+            "name": p.name,
+            "scenarios": [s.name for s in ext.list_scenarios(p.name)],
+        }
+        for p in ext.list_projects()
+    ]
+    return {
+        "extension": ext_name,
+        "projects": projects,
+    }
+
+
+@router.post("/api/extensions/refresh")
+async def refreshAllExtensions(request: Request, _=Depends(require_api_key)):
+    """Refresh all registered extensions and broadcast live UI reload."""
+    registry: ExtensionRegistry = request.app.state.extension_registry
+    refreshed = []
+    errors = {}
+    for ext_name, _ext in registry.items():
+        try:
+            refreshed.append(refresh_extension_runtime(request.app.state, ext_name))
+        except Exception as e:
+            logger.exception("Failed to refresh extension %s", ext_name)
+            errors[ext_name] = str(e)
+    await sync_manager.inject(
+        "mcp",
+        {"type": "extensions-changed", "extension": "*", "reason": "refresh"},
+    )
+    return make_response({"refreshed": refreshed, "errors": errors})
+
+
+@router.post("/api/extensions/{ext_name}/refresh")
+async def refreshExtension(ext_name: str, request: Request, _=Depends(require_api_key)):
+    """Refresh one extension's backing data, invalidate stale caches, and notify UIs."""
+    try:
+        summary = refresh_extension_runtime(request.app.state, ext_name)
+    except KeyError:
+        raise HTTPException(404, f"Extension {ext_name} not found")
+    except Exception as e:
+        logger.exception("Failed to refresh extension %s", ext_name)
+        raise HTTPException(500, f"Refresh failed for {ext_name}: {e}")
+    await sync_manager.inject(
+        "mcp",
+        {"type": "extensions-changed", "extension": ext_name, "reason": "refresh"},
+    )
+    return make_response(summary)
 
 
 @router.patch("/api/extensions/{ext_name}/preference")
@@ -214,7 +336,10 @@ async def streamExtensionPartition(ext_name: str, ref: str, date_str: str, reque
         adapter: ExtensionStorageAdapter = request.app.state.extension_storage
         parquet_bytes = adapter.get_dataset_partition_bytes(ext_name, ref, date_str)
 
-        table = pq.read_table(io.BytesIO(parquet_bytes))
+        try:
+            table = pq.read_table(io.BytesIO(parquet_bytes))
+        except Exception:
+            table = pa.ipc.open_file(io.BytesIO(parquet_bytes)).read_all()
         buf = io.BytesIO()
         writer = pa.ipc.new_stream(buf, table.schema)
         writer.write_table(table)
@@ -410,7 +535,7 @@ async def handleExtensionUpload(ext_name: str, spec_name: str, request: Request,
         try:
             result = ext.handle_upload(spec_name, file_paths, form_data)
             if result.success:
-                sync_extension_data(registry)
+                sync_extension_data(registry, extension_name=ext_name)
                 try:
                     engine: DuckDBEngine = app_state.duckdb_engine
                     engine.refresh_extension(ext_name, ext)
@@ -515,7 +640,7 @@ async def handleExtensionUploadLocal(ext_name: str, spec_name: str, request: Req
         try:
             result = ext.handle_upload(spec_name, file_paths, form_data)
             if result.success:
-                sync_extension_data(registry)
+                sync_extension_data(registry, extension_name=ext_name)
                 try:
                     engine: DuckDBEngine = app_state.duckdb_engine
                     engine.refresh_extension(ext_name, ext)
@@ -627,7 +752,7 @@ async def handleExtensionQuery(ext_name: str, kind: str, request: Request, _=Dep
     if not isinstance(body, dict):
         raise HTTPException(400, "Query body must be a JSON object")
     try:
-        result = ext.handle_query(kind, body)
+        result = await asyncio.to_thread(ext.handle_query, kind, body)
         return make_response(result)
     except NotImplementedError as e:
         raise HTTPException(404, str(e))
@@ -636,6 +761,39 @@ async def handleExtensionQuery(ext_name: str, kind: str, request: Request, _=Dep
     except Exception as e:
         logger.error("Extension query %s/%s failed: %s", ext_name, kind, e)
         raise HTTPException(500, f"Query failed: {e}")
+
+
+@router.get("/api/extensions/{ext_name}/asset/{kind}")
+async def handleExtensionAsset(ext_name: str, kind: str, request: Request, _=Depends(require_api_key)):
+    """Serve a binary/cached asset (e.g. PNG map tile) returned by ``ext.handle_query(kind, params)``."""
+    registry: ExtensionRegistry = request.app.state.extension_registry
+    ext = registry.get(ext_name)
+    if not ext:
+        raise HTTPException(404, f"Extension {ext_name} not found")
+    params = dict(request.query_params)
+    try:
+        result = await asyncio.to_thread(ext.handle_query, kind, params)
+    except NotImplementedError as e:
+        raise HTTPException(404, str(e))
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("Extension asset %s/%s failed: %s", ext_name, kind, e)
+        raise HTTPException(500, f"Asset fetch failed: {e}")
+
+    extra_headers: dict[str, str] = {}
+    if isinstance(result, tuple) and len(result) == 3:
+        content, media_type, extra_headers = result
+    elif isinstance(result, tuple) and len(result) == 2:
+        content, media_type = result
+    else:
+        return make_response(result)
+
+    headers = {
+        "Cache-Control": "public, max-age=31536000, immutable",
+        **(extra_headers or {}),
+    }
+    return Response(content=content, media_type=media_type, headers=headers)
 
 
 @router.get("/api/extensions/upload-jobs/{job_id}")
@@ -767,14 +925,88 @@ async def setExtensionControl(ext_name: str, project: str, scenario: str, entity
     return make_response(asdict(result))
 
 
+def _resolve_chart_theme(ext, manifest=None) -> dict:
+    """Resolve an extension's declared default chart theme (domain-agnostic)."""
+    if ext is not None and hasattr(ext, "get_chart_theme"):
+        try:
+            theme = ext.get_chart_theme()
+            if isinstance(theme, dict):
+                return dict(theme)
+        except Exception:
+            logger.warning("get_chart_theme failed for %s", getattr(manifest, "name", ext), exc_info=True)
+    m = manifest
+    if m is None and ext is not None and hasattr(ext, "get_manifest"):
+        try:
+            m = ext.get_manifest()
+        except Exception:
+            m = None
+    raw = getattr(m, "chart_theme", None) if m is not None else None
+    return dict(raw) if isinstance(raw, dict) else {}
+
+
+def _merge_chart_options(theme_defaults: dict | None, chart_options: dict | None) -> dict:
+    """Merge extension-level default chart theme beneath per-chart options.
+
+    Nested dicts (such as ``series_colors`` and ``series_styles``) are merged
+    key-by-key so a chart can override individual series without losing the
+    rest of the extension's palette.
+    """
+    base = theme_defaults if isinstance(theme_defaults, dict) else {}
+    over = chart_options if isinstance(chart_options, dict) else {}
+    if not base:
+        return dict(over)
+    merged = {**base, **over}
+    for nested_key in ("series_colors", "series_styles"):
+        b_map = base.get(nested_key)
+        o_map = over.get(nested_key)
+        if isinstance(b_map, dict) or isinstance(o_map, dict):
+            merged[nested_key] = {
+                **(b_map if isinstance(b_map, dict) else {}),
+                **(o_map if isinstance(o_map, dict) else {}),
+            }
+    return merged
+
+
 @router.get("/api/extensions/{ext_name}/charts")
 async def getExtensionCharts(ext_name: str, request: Request, _=Depends(require_api_key)):
     registry: ExtensionRegistry = request.app.state.extension_registry
     ext = registry.get(ext_name)
     if not ext:
         raise HTTPException(404, f"Extension {ext_name} not found")
+    theme = _resolve_chart_theme(ext)
     specs = ext.list_chart_specs()
-    return make_response([asdict(s) for s in specs])
+    serialized = []
+    for s in specs:
+        d = asdict(s)
+        d["chart_options"] = _merge_chart_options(theme, d.get("chart_options"))
+        serialized.append(d)
+    return make_response(serialized)
+
+
+def _normalize_chart_selectors(chart_options: dict | None) -> list[dict]:
+    """Return normalized list of declarative selector specs from chart_options.
+
+    Supports both the multi-dropdown ``selectors: [...]`` list and the legacy
+    single ``entity_selector: {...}`` dict (mapped to ``param='entity_id'``).
+    """
+    opts = chart_options if isinstance(chart_options, dict) else {}
+    raw_list = opts.get("selectors")
+    if isinstance(raw_list, list) and len(raw_list) > 0:
+        out = []
+        for idx, item in enumerate(raw_list):
+            if not isinstance(item, dict):
+                continue
+            param = str(item.get("param") or (f"param_{idx}" if idx > 0 else "entity_id")).strip()
+            out.append({**item, "param": param, "label": item.get("label") or param})
+        return out
+    legacy = opts.get("entity_selector")
+    if isinstance(legacy, dict):
+        return [{**legacy, "param": str(legacy.get("param") or "entity_id"), "label": legacy.get("label") or "Selection"}]
+    return []
+
+
+def _sanitize_sql_param(value: object) -> str:
+    return str(value if value is not None else "").replace("'", "").replace('"', "").replace(";", "")
 
 
 @router.get("/api/extensions/{ext_name}/charts/{chart_name}/data")
@@ -804,14 +1036,21 @@ async def getExtensionChartData(
         raise HTTPException(404, f"Chart {chart_name} not found in extension {ext_name}")
 
     sql = spec.sql_template
-    replacements = {
-        "{entity_id}": entity_id,
-        "{project}": project,
-        "{scenario}": scenario,
-    }
+    # Collect selector defaults first, then override with explicit query params
+    replacements: dict[str, str] = {}
+    for sel in _normalize_chart_selectors(spec.chart_options):
+        if "default" in sel and sel["default"] is not None:
+            replacements[f"{{{sel['param']}}}"] = str(sel["default"])
+    for k, v in request.query_params.items():
+        if k in ("api_key",):
+            continue
+        replacements[f"{{{k}}}"] = str(v)
+    replacements["{entity_id}"] = entity_id
+    replacements["{project}"] = project
+    replacements["{scenario}"] = scenario
+
     for placeholder, value in replacements.items():
-        safe_value = value.replace("'", "").replace('"', "").replace(";", "")
-        sql = sql.replace(placeholder, safe_value)
+        sql = sql.replace(placeholder, _sanitize_sql_param(value))
 
     engine: DuckDBEngine = request.app.state.duckdb_engine
     try:
@@ -819,6 +1058,101 @@ async def getExtensionChartData(
         return make_response(rows, cache_seconds=300)
     except Exception as e:
         return make_response({"error": str(e)}, status=400)
+
+
+@router.get("/api/extensions/{ext_name}/charts/{chart_name}/options")
+async def getExtensionChartOptions(
+    ext_name: str, chart_name: str,
+    request: Request,
+    project: str = "", scenario: str = "",
+    _=Depends(require_api_key),
+):
+    """Resolve declarative multi-dropdown ``selectors`` (or single ``entity_selector``) for any chart.
+
+    Domain-agnostic: extensions declare ``chart_options["selectors"]`` (a list of
+    ``{param, label, default?, options? | options_sql?}`` dicts) or the legacy
+    single ``chart_options["entity_selector"]``. Cascading selectors are supported
+    automatically because ``options_sql`` receives all current query parameters
+    (e.g. ``{feeder_type}``) plus earlier selectors' resolved defaults.
+    """
+    registry: ExtensionRegistry = request.app.state.extension_registry
+    ext = registry.get(ext_name)
+    if not ext:
+        raise HTTPException(404, f"Extension {ext_name} not found")
+    specs = ext.list_chart_specs()
+    spec = next((s for s in specs if s.name == chart_name), None)
+    if not spec:
+        try:
+            spec = ext.resolve_chart_spec(chart_name)
+        except Exception:
+            spec = None
+    if not spec:
+        raise HTTPException(404, f"Chart {chart_name} not found in extension {ext_name}")
+
+    selectors_cfg = _normalize_chart_selectors(spec.chart_options)
+    if not selectors_cfg:
+        return make_response({"label": None, "options": [], "selectors": []}, cache_seconds=300)
+
+    engine: DuckDBEngine = request.app.state.duckdb_engine
+    active_params: dict[str, str] = {"project": project, "scenario": scenario}
+    for k, v in request.query_params.items():
+        if k not in ("api_key",):
+            active_params[k] = str(v)
+
+    resolved_selectors = []
+    for sel in selectors_cfg:
+        param = sel["param"]
+        label = sel["label"]
+        default_val = str(sel["default"]) if sel.get("default") is not None else None
+        norm: list[dict[str, str]] = []
+
+        static_opts = sel.get("options")
+        options_sql = sel.get("options_sql")
+        if isinstance(static_opts, list):
+            for item in static_opts:
+                if isinstance(item, dict) and "value" in item:
+                    norm.append({"value": str(item["value"]), "label": str(item.get("label", item["value"]))})
+                else:
+                    norm.append({"value": str(item), "label": str(item)})
+        elif isinstance(options_sql, str) and options_sql.strip():
+            sql = options_sql
+            for pk, pv in active_params.items():
+                sql = sql.replace(f"{{{pk}}}", _sanitize_sql_param(pv))
+            try:
+                rows = engine.query_json(sql)
+                for r in rows or []:
+                    if not isinstance(r, dict) or not r:
+                        continue
+                    keys = list(r.keys())
+                    val = r.get("value", r[keys[0]])
+                    lbl = r.get("label", r[keys[1]] if len(keys) > 1 else val)
+                    norm.append({"value": str(val), "label": str(lbl)})
+            except Exception as e:
+                return make_response({"error": str(e)}, status=400)
+
+        # Propagate resolved value for downstream cascading selectors
+        if param not in active_params or not active_params[param]:
+            if default_val is not None:
+                active_params[param] = default_val
+            elif norm:
+                active_params[param] = norm[0]["value"]
+
+        resolved_selectors.append({
+            "param": param,
+            "label": label,
+            "default": default_val if default_val is not None else (norm[0]["value"] if norm else ""),
+            "options": norm,
+        })
+
+    first = resolved_selectors[0]
+    return make_response(
+        {
+            "label": first["label"],
+            "options": first["options"],
+            "selectors": resolved_selectors,
+        },
+        cache_seconds=300,
+    )
 
 
 @router.get("/api/extensions/{ext_name}/shaders")
@@ -854,3 +1188,151 @@ async def getExtensionIcon(ext_name: str, request: Request, _=Depends(require_ap
     if data is None:
         raise HTTPException(404, "No icon asset")
     return Response(content=data, media_type="image/svg+xml")
+
+
+@router.get("/api/extensions/{ext_name}/panels")
+async def listExtensionUiPanels(
+    ext_name: str,
+    request: Request,
+    project: str | None = None,
+    scenario: str | None = None,
+    _=Depends(require_api_key),
+):
+    registry: ExtensionRegistry = request.app.state.extension_registry
+    ext = registry.get(ext_name)
+    if not ext:
+        raise HTTPException(404, f"Extension {ext_name} not found")
+    panels = [asdict(p) for p in ext.list_ui_panels(project=project, scenario=scenario)]
+    return make_response({"extension": ext_name, "panels": panels})
+
+
+@router.get("/api/extensions/{ext_name}/panels/{panel_name}")
+async def getExtensionUiPanelHtml(
+    ext_name: str,
+    panel_name: str,
+    request: Request,
+    _=Depends(require_api_key),
+):
+    registry: ExtensionRegistry = request.app.state.extension_registry
+    ext = registry.get(ext_name)
+    if not ext:
+        raise HTTPException(404, f"Extension {ext_name} not found")
+    params = dict(request.query_params)
+    try:
+        body, content_type = ext.get_ui_panel_html(panel_name, params=params)
+    except NotImplementedError:
+        raise HTTPException(501, f"Extension {ext_name} does not implement UI panels")
+    except KeyError:
+        raise HTTPException(404, f"UI panel {panel_name} not found in extension {ext_name}")
+    return Response(
+        content=body,
+        media_type=content_type or "text/html; charset=utf-8",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+def _secret_store(request: Request):
+    from lib.secrets import ExtensionSecretStore
+
+    store = getattr(request.app.state, "secret_store", None)
+    if store is None:
+        data_dir = getattr(request.app.state, "data_dir", None) or os.environ.get("DATA_DIR", ".")
+        store = ExtensionSecretStore(data_dir)
+        request.app.state.secret_store = store
+    return store
+
+
+@router.get("/api/extensions/credentials")
+async def listAllExtensionCredentials(request: Request, _=Depends(require_api_key)):
+    """List declared credential specs and configured status for all loaded extensions.
+
+    Never returns plaintext values for `secret=True` credentials.
+    """
+    registry: ExtensionRegistry = request.app.state.extension_registry
+    store = _secret_store(request)
+    out = []
+    for m in registry.list_manifests():
+        specs = getattr(m, "credentials", None) or []
+        if not specs:
+            continue
+        out.append({
+            "extension": m.name,
+            "display_name": m.display_name,
+            "keychain_enabled": store.use_os_keychain,
+            "secret_backend": store.backend_name,
+            "credentials": store.describe_for_ui(m.name, specs),
+        })
+    return make_response({"extensions": out})
+
+
+@router.put("/api/extensions/{ext_name}/credentials")
+async def saveExtensionCredentials(
+    ext_name: str,
+    body: dict,
+    request: Request,
+    _=Depends(require_api_key),
+):
+    """Store one or more declared credentials for `ext_name` in OS Keychain / 0600 store."""
+    registry: ExtensionRegistry = request.app.state.extension_registry
+    manifest = registry.get_manifest(ext_name)
+    if not manifest:
+        raise HTTPException(404, f"Extension {ext_name} not found")
+    specs = {s.env_var: s for s in (getattr(manifest, "credentials", None) or [])}
+    values = body.get("values") if isinstance(body.get("values"), dict) else body
+    if not isinstance(values, dict) or not values:
+        raise HTTPException(400, "Provide a non-empty dict of {ENV_VAR: value}")
+
+    store = _secret_store(request)
+    saved: dict[str, str] = {}
+    for env_var, raw_val in values.items():
+        if env_var not in specs:
+            raise HTTPException(400, f"Extension '{ext_name}' does not declare credential '{env_var}'")
+        if raw_val is None or str(raw_val) == "":
+            continue
+        backend = store.set_value(ext_name, env_var, str(raw_val), secret=bool(specs[env_var].secret))
+        saved[env_var] = backend
+
+    ext = registry.get(ext_name)
+    if ext is not None and hasattr(ext, "update_credentials"):
+        try:
+            ext.update_credentials(store.resolve_for_extension(ext_name, list(specs.values())))
+        except Exception:
+            logger.warning("Extension %s.update_credentials failed", ext_name, exc_info=True)
+
+    return make_response({
+        "extension": ext_name,
+        "saved": saved,
+        "keychain_enabled": store.use_os_keychain,
+        "secret_backend": store.backend_name,
+        "credentials": store.describe_for_ui(ext_name, list(specs.values())),
+    })
+
+
+@router.delete("/api/extensions/{ext_name}/credentials/{env_var}")
+async def deleteExtensionCredential(
+    ext_name: str,
+    env_var: str,
+    request: Request,
+    _=Depends(require_api_key),
+):
+    registry: ExtensionRegistry = request.app.state.extension_registry
+    manifest = registry.get_manifest(ext_name)
+    if not manifest:
+        raise HTTPException(404, f"Extension {ext_name} not found")
+    store = _secret_store(request)
+    removed = store.delete_value(ext_name, env_var)
+    specs = getattr(manifest, "credentials", None) or []
+    ext = registry.get(ext_name)
+    if ext is not None and hasattr(ext, "update_credentials"):
+        try:
+            ext.update_credentials(store.resolve_for_extension(ext_name, list(specs)))
+        except Exception:
+            logger.warning("Extension %s.update_credentials failed", ext_name, exc_info=True)
+    return make_response({
+        "extension": ext_name,
+        "env_var": env_var,
+        "deleted": removed,
+        "keychain_enabled": store.use_os_keychain,
+        "secret_backend": store.backend_name,
+        "credentials": store.describe_for_ui(ext_name, specs),
+    })

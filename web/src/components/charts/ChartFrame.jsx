@@ -48,7 +48,8 @@ import { useTheme } from '@mui/material/styles';
 import { useDrag, usePinch } from '@use-gesture/react';
 
 import { ANCHOR_MODE } from '../../lib/chartDescriptor.js';
-import { bus } from '../../lib/stateBus.js';
+import { bus, openSyncedTab } from '../../lib/stateBus.js';
+import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import { useDisplayScale } from '../../lib/DisplayScaleContext.jsx';
 import { zoomAnchorProps } from '../../lib/zoomAnchor.js';
 import Divider from '@mui/material/Divider';
@@ -891,6 +892,22 @@ export default function ChartFrame({
                   </Box>
                 ))
               )}
+              <Divider />
+              <MenuItem
+                onClick={() => {
+                  // Pin to tray first so the newly-opened ChartTray tab adopts this chart immediately
+                  if (anchorMode !== ANCHOR_MODE.TRAY && onAnchorModeChange) {
+                    onAnchorModeChange(ANCHOR_MODE.TRAY);
+                  }
+                  openSyncedTab({ view: 'chartTray' });
+                  setTransferMenuEl(null);
+                }}
+              >
+                <ListItemIcon><OpenInNewIcon fontSize="small" /></ListItemIcon>
+                <ListItemText primaryTypographyProps={{ variant: 'caption', fontWeight: 600 }}>
+                  Pop out to new Chart Tray window
+                </ListItemText>
+              </MenuItem>
               <Divider />
               <MenuItem
                 disabled

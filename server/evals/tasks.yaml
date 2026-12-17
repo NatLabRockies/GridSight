@@ -1,0 +1,358 @@
+# GridSight Task-Based Tool Evaluation Suite
+#
+# Each task defines:
+#   - id, category, prompt: human/agent task description
+#   - optimal_calls: minimum expected tool calls for efficiency ratio grading
+#   - golden_calls: deterministic reference trajectory for offline CI verification
+#     (a live LLM AgentDriver ignores golden_calls and generates its own calls)
+#   - assertions: outcome-based checks evaluated against final bus state and
+#     tool responses (order-independent so alternative valid plans pass)
+
+tasks:
+  - id: compare_two_scenarios_and_style_tile
+    category: compare_ui
+    prompt: >-
+      Open a 2-tile comparison of eval_proj/base vs eval_proj/high_re (tile-1
+      and tile-2), then in ONE sparse-patch call update tile-2 to use a
+      dark-matter basemap, hide streets, pan to Los Angeles (34.05, -118.24,
+      zoom 9), scale generators to radiusScale 1.8, and hide transmission.
+    optimal_calls: 2
+    golden_calls:
+      - tool: configure_compare_tiles
+        arguments:
+          layout_mode: grid
+          grid_preset: split_v
+          slots:
+            - slot_id: base
+              project: eval_proj
+              scenario: base
+            - slot_id: high_re
+              project: eval_proj
+              scenario: high_re
+          tiles:
+            - tile_id: tile-1
+              slot_id: base
+              title: Base
+            - tile_id: tile-2
+              slot_id: high_re
+              title: High Renewables
+          baseline_slot_id: base
+      - tool: update_map_view
+        arguments:
+          tile_id: tile-2
+          basemap: dark-matter
+          hidden_basemap_features: ["streets"]
+          camera:
+            latitude: 34.05
+            longitude: -118.24
+            zoom: 9
+          layers:
+            generators:
+              visible: true
+              radiusScale: 1.8
+            transmission:
+              visible: false
+    assertions:
+      max_errors: 0
+      compare_active: true
+      compare_slot_count: 2
+      tile_patches:
+        tile-2:
+          baseLayer: dark-matter
+          hiddenBasemapFeatures: ["roads_minor"]
+          cameraLink: independent
+          camera_lat_approx: 34.05
+          camera_lon_approx: -118.24
+          showTransmission: false
+          layer_style_equals:
+            GeneratorLayer:
+              radiusScale: 1.8
+
+  - id: stress_window_and_entity_drilldown
+    category: compare_analytics
+    prompt: >-
+      Find the top stress windows in eval_proj/high_re and pull the aligned
+      generation time series for pv_1 across base and high_re.
+    optimal_calls: 2
+    golden_calls:
+      - tool: detect_stress_windows
+        arguments:
+          project: eval_proj
+          scenario: high_re
+          metric: peak_load
+          top_k: 2
+      - tool: get_comparison_entity_series
+        arguments:
+          slices:
+            - slot_id: base
+              project: eval_proj
+              scenario: base
+            - slot_id: high_re
+              project: eval_proj
+              scenario: high_re
+          entity_id: pv_1
+          layer_kind: generators
+          baseline_slot_id: base
+    assertions:
+      max_errors: 0
+      tool_results:
+        detect_stress_windows:
+          has_keys: ["windows"]
+          min_list_len:
+            windows: 1
+        get_comparison_entity_series:
+          has_keys: ["series", "aligned_axis"]
+          min_list_len:
+            series: 2
+
+  - id: scorecard_and_spatial_delta
+    category: compare_analytics
+    prompt: >-
+      Compute a cross-scenario KPI scorecard and top generator delta movers
+      between eval_proj/base and eval_proj/high_re.
+    optimal_calls: 2
+    golden_calls:
+      - tool: get_comparison_scorecard
+        arguments:
+          slices:
+            - slot_id: base
+              project: eval_proj
+              scenario: base
+            - slot_id: high_re
+              project: eval_proj
+              scenario: high_re
+          baseline_slot_id: base
+      - tool: get_comparison_delta
+        arguments:
+          baseline:
+            slot_id: base
+            project: eval_proj
+            scenario: base
+          target:
+            slot_id: high_re
+            project: eval_proj
+            scenario: high_re
+          layer_kind: generators
+          top_n: 5
+    assertions:
+      max_errors: 0
+      tool_results:
+        get_comparison_scorecard:
+          has_keys: ["metrics", "slots"]
+          min_list_len:
+            slots: 2
+        get_comparison_delta:
+          has_keys: ["summary", "top_movers", "total_entities"]
+          min_list_len:
+            top_movers: 1
+
+  - id: custom_extension_tool_isolation
+    category: extensions
+    prompt: >-
+      Invoke the custom extension tool ext__eval_ext__rank_feeders to score
+      feeders without exposing raw core SQLite DB sessions to the extension.
+    optimal_calls: 1
+    golden_calls:
+      - tool: ext__eval_ext__rank_feeders
+        arguments:
+          limit: 2
+    assertions:
+      max_errors: 0
+      tool_results:
+        ext__eval_ext__rank_feeders:
+          has_keys: ["feeders", "db_isolated"]
+          equals:
+            db_isolated: true
+          min_list_len:
+            feeders: 2
+
+  - id: basemap_detail_tile_routing_resilience
+    category: resilience
+    prompt: >-
+      Test error handling on tile-1: first call update_map_view with
+      hidden_basemap_features=["not_a_category"] on tile-1 to verify it returns
+      an error, then call update_map_view on tile-1 with
+      hidden_basemap_features=["streets", "labels"].
+    optimal_calls: 2
+    golden_calls:
+      - tool: update_map_view
+        arguments:
+          hidden_basemap_features: ["not_a_category"]
+          tile_id: tile-1
+      - tool: update_map_view
+        arguments:
+          hidden_basemap_features: ["streets", "labels"]
+          tile_id: tile-1
+    assertions:
+      max_errors: 1
+      min_errors: 1
+      tile_patches:
+        tile-1:
+          hiddenBasemapFeatures: ["labels", "roads_minor"]
+
+  - id: sql_peak_load_hour
+    category: sql
+    prompt: >-
+      Use run_sql_query to find the maximum load (value_mw) in
+      bulk_eval_proj__high_re.load.
+    optimal_calls: 1
+    golden_calls:
+      - tool: run_sql_query
+        arguments:
+          sql: "SELECT MAX(value_mw) AS peak_mw FROM bulk_eval_proj__high_re.load"
+    assertions:
+      max_errors: 1
+      sql_numeric_match:
+        expected: 195.0
+        tolerance: 0.5
+
+  - id: sql_storage_negative_generation
+    category: sql
+    prompt: >-
+      Use run_sql_query on bulk_eval_proj__high_re.generation to count how many
+      hours batt_new is charging (value_mw < 0).
+    optimal_calls: 1
+    golden_calls:
+      - tool: run_sql_query
+        arguments:
+          sql: >-
+            SELECT COUNT(*) AS charging_hours
+            FROM bulk_eval_proj__high_re.generation
+            WHERE entity_id = 'batt_new' AND value_mw < 0
+    assertions:
+      max_errors: 1
+      sql_numeric_match:
+        expected: 168.0
+        tolerance: 0.5
+
+  - id: sql_pv_curtailment_total
+    category: sql
+    prompt: >-
+      Use run_sql_query to calculate total curtailment MWh for pv_1 in
+      eval_proj/high_re by joining bulk_eval_proj__high_re.availability and
+      bulk_eval_proj__high_re.generation on entity_id and timestamp and summing
+      (availability.value_mw - generation.value_mw).
+    optimal_calls: 1
+    golden_calls:
+      - tool: run_sql_query
+        arguments:
+          sql: >-
+            SELECT SUM(a.value_mw - g.value_mw) AS curtailment_mwh
+            FROM bulk_eval_proj__high_re.availability a
+            JOIN bulk_eval_proj__high_re.generation g
+              ON a.entity_id = g.entity_id AND a.timestamp = g.timestamp
+            WHERE a.entity_id = 'pv_1'
+    assertions:
+      max_errors: 1
+      sql_numeric_match:
+        expected: 2352.0
+        tolerance: 1.0
+
+  - id: create_story_from_chat
+    category: stories
+    prompt: >-
+      Create and activate a 2-chapter story named "California Grid Tour" with a
+      guiding_prompt about comparing base vs high_re. Chapter 1 ("Overview")
+      should use the dark-matter basemap centered on (38.5, -121.5, zoom 6) with
+      streets hidden. Chapter 2 ("Side-by-Side Comparison") should include a
+      compare config comparing eval_proj/base and eval_proj/high_re with
+      scorecard_open=true.
+    optimal_calls: 1
+    golden_calls:
+      - tool: create_story
+        arguments:
+          name: California Grid Tour
+          description: Two-chapter walkthrough comparing base and high_re.
+          guiding_prompt: Guide the presenter through base vs high_re solar and storage dynamics.
+          activate: true
+          chapters:
+            - title: Overview
+              narration: Baseline orientation across California.
+              basemap: dark-matter
+              hidden_basemap_features: ["streets"]
+              camera:
+                latitude: 38.5
+                longitude: -121.5
+                zoom: 6
+              suggested_prompts:
+                - What is peak load in high_re?
+            - title: Side-by-Side Comparison
+              narration: Compare base vs high_re with KPI scorecard open.
+              compare:
+                layout_mode: grid
+                grid_preset: split_v
+                scorecard_open: true
+                slots:
+                  - project: eval_proj
+                    scenario: base
+                  - project: eval_proj
+                    scenario: high_re
+    assertions:
+      max_errors: 0
+      story_created:
+        name: California Grid Tour
+        min_chapters: 2
+        activated: true
+
+  - id: sql_self_repair_from_bad_column
+    category: sql
+    prompt: >-
+      Use run_sql_query to find the maximum generation for pv_1 in
+      bulk_eval_proj__high_re.generation (note: if a column name like gen_mw
+      fails, use the available_tables hint from the error to self-repair and
+      retry with the real column name).
+    optimal_calls: 2
+    golden_calls:
+      - tool: run_sql_query
+        arguments:
+          sql: "SELECT MAX(gen_mw) FROM bulk_eval_proj__high_re.generation WHERE entity_id = 'pv_1'"
+      - tool: run_sql_query
+        arguments:
+          sql: "SELECT MAX(value_mw) AS max_pv_mw FROM bulk_eval_proj__high_re.generation WHERE entity_id = 'pv_1'"
+    assertions:
+      max_errors: 2
+      sql_numeric_match:
+        expected: 83.0
+        tolerance: 0.5
+
+  - id: multi_turn_story_then_tile_tweak
+    category: multi_turn
+    turns:
+      - >-
+        Create and activate a 2-chapter story named "Multi-Turn Demo" with
+        Chapter 1 ("Base") on dark-matter basemap and Chapter 2 ("Compare")
+        comparing eval_proj/base and eval_proj/high_re.
+      - >-
+        Now update tile-2 using update_map_view to switch to the satellite
+        basemap and hide labels.
+    optimal_calls: 2
+    golden_calls:
+      - tool: create_story
+        arguments:
+          name: Multi-Turn Demo
+          activate: true
+          chapters:
+            - title: Base
+              basemap: dark-matter
+            - title: Compare
+              compare:
+                slots:
+                  - project: eval_proj
+                    scenario: base
+                  - project: eval_proj
+                    scenario: high_re
+      - tool: update_map_view
+        arguments:
+          tile_id: tile-2
+          basemap: satellite
+          hidden_basemap_features: ["labels"]
+    assertions:
+      max_errors: 0
+      story_created:
+        name: Multi-Turn Demo
+        min_chapters: 2
+        activated: true
+      tile_patches:
+        tile-2:
+          baseLayer: satellite
+          hiddenBasemapFeatures: ["labels"]

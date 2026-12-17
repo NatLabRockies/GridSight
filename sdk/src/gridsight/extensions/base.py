@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 from .models import (
     CategoryMapDescriptor,
+    ComputeTarget,
     DatasetDescriptor,
     DatasetTimeInfo,
     DefaultLayerConfig,
@@ -17,13 +18,18 @@ from .models import (
     ExtensionManifest,
     ExtensionProject,
     ExtensionScenario,
+    ExtensionSystem,
+    ExtensionToolSpec,
     FileUploadSpec,
     GeometryDescriptor,
     GraphTopology,
     GraphTopologyDescriptor,
     LayerDefinition,
     PreviewResult,
+    UIPanelSpec,
     UploadResult,
+    WorkflowBuildResult,
+    WorkflowTemplate,
 )
 
 if TYPE_CHECKING:
@@ -57,9 +63,23 @@ class GridSightExtensionBase(ABC):
         """Return the extension's metadata manifest."""
         ...
 
+    def get_chart_theme(self) -> dict[str, Any]:
+        """Return default chart theme options applied to all charts from this extension.
+
+        Defaults to ``ExtensionManifest.chart_theme``. Override if the theme is
+        loaded dynamically (e.g. from a user config file).
+        """
+        manifest = self.get_manifest()
+        theme = getattr(manifest, "chart_theme", None)
+        return dict(theme) if isinstance(theme, dict) else {}
+
     # -- Discovery --
 
     def list_projects(self) -> list[ExtensionProject]:
+        return []
+
+    def list_systems(self, project: str | None = None) -> list[ExtensionSystem]:
+        """Return loadable physical Systems for ``project`` (or all if None)."""
         return []
 
     def list_scenarios(self, project: str) -> list[ExtensionScenario]:
@@ -426,9 +446,79 @@ class GridSightExtensionBase(ABC):
         """
         return None
 
+    # -- Compute workflows (Torc) --
+
+    def list_workflow_templates(self) -> list[WorkflowTemplate]:
+        """Return compute workflow templates this extension can build.
+
+        Extensions declaring ``Capability.WORKFLOWS`` override this and
+        :meth:`build_workflow`.
+        """
+        return []
+
+    def build_workflow(
+        self,
+        template_name: str,
+        params: dict[str, Any],
+        target: ComputeTarget,
+    ) -> WorkflowBuildResult:
+        """Build a Torc workflow spec for ``template_name`` and ``params``."""
+        raise NotImplementedError
+
+    def on_workflow_completed(self, run_info: dict[str, Any]) -> None:
+        """Hook called after a Torc workflow launched for this extension finishes.
+
+        Default delegates to :meth:`on_refresh` so newly exported bundles are
+        immediately visible without restarting GridSight.
+        """
+        self.on_refresh()
+
+    # -- Extension-defined agent tools --
+
+    def list_tools(self) -> list[ExtensionToolSpec]:
+        """Return domain tools exposed to MCP and the built-in AI harness.
+
+        Extensions declaring ``Capability.TOOLS`` override this and
+        :meth:`call_tool`.
+        """
+        return []
+
+    def call_tool(self, tool_name: str, arguments: dict[str, Any]) -> Any:
+        """Execute a tool previously declared in :meth:`list_tools`."""
+        raise NotImplementedError
+
+    # -- Sandboxed external UI panels (Capability.UI_PANELS) --
+
+    def list_ui_panels(
+        self, project: str | None = None, scenario: str | None = None
+    ) -> list[UIPanelSpec]:
+        """Return custom UI panels/widgets offered by this extension.
+
+        Extensions declaring ``Capability.UI_PANELS`` override this and
+        :meth:`get_ui_panel_html`. GridSight renders each panel inside a
+        sandboxed ``<iframe>`` with a bidirectional ``postMessage`` bridge.
+        """
+        return []
+
+    def get_ui_panel_html(
+        self, panel_name: str, params: dict[str, Any] | None = None
+    ) -> tuple[bytes, str]:
+        """Return ``(body_bytes, content_type)`` for a declared UI panel."""
+        raise NotImplementedError
+
     # -- Lifecycle --
 
     def on_startup(self, context: ExtensionContext) -> None:
+        pass
+
+    def on_refresh(self) -> None:
+        """Reload backing data sources when triggered at runtime.
+
+        Called by ``POST /api/extensions/{name}/refresh`` before the server
+        re-syncs projects, scenarios, datasets, layers, and DuckDB tables.
+        Extensions backed by files or external stores should override this to
+        rescan disk and invalidate in-memory caches.
+        """
         pass
 
     def on_shutdown(self) -> None:

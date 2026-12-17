@@ -1,0 +1,56 @@
+name: r2x-vre-prep
+display_name: "R2X VRE Resource Prep (r2x-profiles)"
+domain: bulk
+category: r2x
+description: "Run untouched r2x-profiles CLI via Torc for a target weather year and register lossless long-format availability tables into GridSight's gs_bulk.scenarios catalog."
+target_project: "{{project}}"
+target_scenario: "{{scenario}}"
+output_dir: "{{work_dir}}/ssc_out"
+parameters:
+  - name: project
+    label: Project
+    type: string
+    required: true
+    description: GridSight project name (e.g. CATS-TEST)
+  - name: system_id
+    label: System ID
+    type: string
+    required: true
+    description: Shared System identifier (e.g. cats-california)
+  - name: system_dir
+    label: System Directory
+    type: string
+    required: true
+    description: Directory containing Stage 0 topology Parquet/GeoParquet or Infrasys projection
+  - name: scenario
+    label: Scenario
+    type: string
+    required: true
+    description: Output scenario name (e.g. weather-2012-prep)
+  - name: sites_csv
+    label: Sites CSV
+    type: string
+    required: true
+    description: Site metadata CSV passed to r2x-profiles
+  - name: weather_year
+    label: Weather Year
+    type: integer
+    default: 2012
+    description: Historical weather year (e.g. 2012, 2019)
+  - name: timezone
+    label: Timezone
+    type: string
+    default: "America/Los_Angeles"
+  - name: r2x_profiles_bin
+    label: r2x-profiles CLI
+    type: string
+    default: "r2x-profiles"
+torc:
+  name: "r2x-vre-prep-{{project}}-{{scenario}}"
+  description: "Stage 1 VRE availability prep via r2x-profiles ({{weather_year}})"
+  jobs:
+    - name: r2x_profiles_fetch
+      command: "{{r2x_profiles_bin}} --sites {{sites_csv}} --weather-year {{weather_year}} --output-dir {{work_dir}}/ssc_out"
+    - name: register_bulk_scenario
+      depends_on: [r2x_profiles_fetch]
+      command: "PYTHONPATH={{server_dir}} {{gridsight_python}} -m lib.bulk_catalog register --data-dir {{data_dir}} --project {{project}} --system-id {{system_id}} --scenario {{scenario}} --system-dir {{system_dir}} --source-dir {{work_dir}}/ssc_out --stage prep --producer r2x --source-format r2x_ssc --timezone {{timezone}}"

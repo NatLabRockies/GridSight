@@ -121,6 +121,14 @@ async def stream_multipart_to_dir(request: Request, temp_dir: Path) -> StreamedU
         if current.filename:
             safe = _safe_filename(current.filename)
             dest = temp_dir / f"{current.field_name}_{safe}"
+            # Avoid silently overwriting earlier parts with identical basenames
+            # (e.g. part.parquet in multiple Hive partition subfolders)
+            if dest.exists():
+                stem, suffix = dest.stem, dest.suffix
+                idx = 1
+                while dest.exists():
+                    dest = dest.with_name(f"{stem}_{idx}{suffix}")
+                    idx += 1
             current.file_path = dest
             current.file = open(dest, "wb")
         else:

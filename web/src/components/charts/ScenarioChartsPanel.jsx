@@ -16,12 +16,22 @@ import Stack from '@mui/material/Stack';
 import Chip from '@mui/material/Chip';
 import Slider from '@mui/material/Slider';
 import Tooltip from '@mui/material/Tooltip';
+import Menu from '@mui/material/Menu';
+import MenuItem from '@mui/material/MenuItem';
+import ListItemText from '@mui/material/ListItemText';
 
 import { ANCHOR_MODE, makeExtScenarioDescriptor } from '../../lib/chartDescriptor.js';
 import ChartFrame from './ChartFrame.jsx';
 import ScenarioChartBody from './ScenarioChartBody.jsx';
 import { fetchExtensionCharts } from '../../lib/loaders.js';
 import { resolveEntityName } from '../../lib/entityName.js';
+import {
+  defaultDisplayUnit,
+  formatUnitDisplay,
+  formatUnitTooltip,
+  nicheDisplayUnits,
+  primaryDisplayUnits,
+} from '../../lib/unitArrow.js';
 
 export default function ScenarioChartsPanel({
   charts,                  // Array<{ extName, spec }>  (len >= 1)
@@ -45,29 +55,51 @@ export default function ScenarioChartsPanel({
   onGeomChange,            // (frac) => void on drag/resize/pinch end
   refreshKey = 0,          // input-control refresh → re-fetch spec + data
 }) {
-  // Shared toolbar state (applies to every body in the frame)
-  const [displayMode, setDisplayMode] = useState('full'); // 'full' | 'rolling'
-  const [windowSize, setWindowSize] = useState(24);
-  const [unit, setUnit] = useState('GW');                  // 'MW' | 'GW' | 'TW'
-  const [stackOrder, setStackOrder] = useState('display'); // 'total' | 'display' | 'variance'
-
   // Determine which toolbar controls to show based on the union of chart
   // capabilities. A toolbar control appears if AT LEAST ONE chart benefits
   // from it — charts that don't care just ignore it.
   const toolbarCaps = useMemo(() => {
-    const caps = { scrubber: false, unit: false, stack: false };
+    const caps = {
+      scrubber: false,
+      unit: false,
+      stack: false,
+      sourceUnit: null,
+      primaryUnits: [],
+      nicheUnits: [],
+    };
     for (const { spec } of charts) {
       const opts = spec.chart_options || {};
       const isScrubber = String(spec.chart_type || '').startsWith('scrubber-');
-      const vu = opts.value_unit;
-      const unitApplies = !vu || ['MW', 'GW', 'TW'].includes(vu);
+      const vu = opts.value_unit || (isScrubber ? 'MW' : null);
+      const primary = primaryDisplayUnits(vu);
+      const niche = nicheDisplayUnits(vu);
       const hasCategory = !!opts.category_axis;
       if (isScrubber) caps.scrubber = true;
-      if (unitApplies) caps.unit = true;
+      if (primary.length > 1) {
+        caps.unit = true;
+        if (!caps.primaryUnits.length) {
+          caps.sourceUnit = vu;
+          caps.primaryUnits = primary;
+          caps.nicheUnits = niche;
+        }
+      }
       if (hasCategory) caps.stack = true;
     }
     return caps;
   }, [charts]);
+
+  // Shared toolbar state (applies to every body in the frame).
+  // PCM (`MW`) defaults to `GW`; Distribution (`kW`) defaults to `kW`.
+  const [displayMode, setDisplayMode] = useState('full'); // 'full' | 'rolling'
+  const [windowSize, setWindowSize] = useState(24);
+  const [unit, setUnit] = useState(() => defaultDisplayUnit(toolbarCaps.sourceUnit) || 'GW');
+  const [nicheAnchor, setNicheAnchor] = useState(null);
+  const [stackOrder, setStackOrder] = useState('display'); // 'total' | 'display' | 'variance'
+
+  useEffect(() => {
+    const def = defaultDisplayUnit(toolbarCaps.sourceUnit);
+    if (def) setUnit(def);
+  }, [toolbarCaps.sourceUnit]);
 
   const handleScrub = (newIndex) => {
     if (!updateClockState) return;
@@ -115,14 +147,14 @@ export default function ScenarioChartsPanel({
       </Stack>
 
       {toolbarCaps.unit && (
-        <Stack direction="row" alignItems="center" spacing={0.5}>
+        <Stack direction="row" alignItems="center" spacing={0.5} flexWrap="wrap">
           <Typography variant="caption" sx={{ opacity: 0.7, fontSize: 10, fontWeight: 600 }}>
             Unit
           </Typography>
-          {['MW', 'GW', 'TW'].map((u) => (
-            <Tooltip key={u} title={`Display power in ${u}`}>
+          {(toolbarCaps.primaryUnits.length ? toolbarCaps.primaryUnits : ['MW', 'GW', 'TW']).map((u) => (
+            <Tooltip key={u} title={formatUnitTooltip(u)}>
               <Chip
-                label={u}
+                label={formatUnitDisplay(u)}
                 size="small"
                 color={unit === u ? 'secondary' : 'default'}
                 variant={unit === u ? 'filled' : 'outlined'}
@@ -131,6 +163,48 @@ export default function ScenarioChartsPanel({
               />
             </Tooltip>
           ))}
+          {toolbarCaps.nicheUnits.length > 0 && (() => {
+            const activeNiche = toolbarCaps.nicheUnits.includes(unit) ? unit : null;
+            return (
+              <>
+                <Tooltip title={activeNiche ? formatUnitTooltip(activeNiche) : 'Alternative / human-scale units'}>
+                  <Chip
+                    label={activeNiche ? `${formatUnitDisplay(activeNiche)} ▾` : 'More ▾'}
+                    size="small"
+                    color={activeNiche ? 'secondary' : 'default'}
+                    variant={activeNiche ? 'filled' : 'outlined'}
+                    onClick={(e) => setNicheAnchor(e.currentTarget)}
+                    sx={{ height: 22, '& .MuiChip-label': { px: 0.85, fontSize: 11 } }}
+                  />
+                </Tooltip>
+                <Menu
+                  anchorEl={nicheAnchor}
+                  open={Boolean(nicheAnchor)}
+                  onClose={() => setNicheAnchor(null)}
+                  slotProps={{ paper: { sx: { minWidth: 220 } } }}
+                >
+                  {toolbarCaps.nicheUnits.map((u) => (
+                    <MenuItem
+                      key={u}
+                      dense
+                      selected={unit === u}
+                      onClick={() => {
+                        setUnit(u);
+                        setNicheAnchor(null);
+                      }}
+                    >
+                      <ListItemText
+                        primary={formatUnitDisplay(u)}
+                        secondary={formatUnitTooltip(u)}
+                        primaryTypographyProps={{ fontSize: 12, fontWeight: unit === u ? 600 : 400 }}
+                        secondaryTypographyProps={{ fontSize: 10 }}
+                      />
+                    </MenuItem>
+                  ))}
+                </Menu>
+              </>
+            );
+          })()}
         </Stack>
       )}
 

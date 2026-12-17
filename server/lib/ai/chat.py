@@ -41,6 +41,8 @@ _cancel_events: dict[str, asyncio.Event] = {}
 # The cap exists to stop runaway loops, so it should sit well above the
 # longest legitimate workflow rather than inside it.
 MAX_TOOL_ROUNDS = int(os.environ.get("LLM_MAX_TOOL_ROUNDS", "14"))
+AUTONOMOUS_MAX_TOOL_ROUNDS = int(os.environ.get("LLM_AUTONOMOUS_MAX_ROUNDS", "28"))
+DEFAULT_MAX_WORKFLOW_RUNS = int(os.environ.get("LLM_MAX_WORKFLOW_RUNS_PER_TURN", "3"))
 LLM_TIMEOUT = float(os.environ.get("LLM_TIMEOUT", "60"))  # seconds
 
 
@@ -66,6 +68,7 @@ def build_system_prompt(
     webgpu_available: bool = False,
     db: Any = None,
     active_extensions: list[str] | None = None,
+    active_project: str | None = None,
     active_story_id: int | None = None,
     active_perspective_id: int | None = None,
     visible_layer_ids: list[int] | None = None,
@@ -137,6 +140,10 @@ def build_system_prompt(
         "- **set_clock_year(year)**: Jump the animation clock to a year (or time index) and pause. Use for 'show 2030'.",
         "- **close_charts()**: Close all open chart panels.",
         "- **arrange_charts(anchor?)**: Re-anchor all chart panels to one dock (right/left/bottom/floating/tray).",
+        "- **list_available_plugins(kind?)** / **install_plugin(plugin, version?)**: Browse available plugins (such as 'torc', 'gat', 'nlr-flf') and install any plugin on demand.",
+        "- **get_compute_status()** / **list_workflow_templates(extension?)** / **submit_workflow(extension, template, params?, target?)** / **wait_for_workflow_run(run_id, timeout_seconds?)** / **retry_workflow_run(run_id)** / **cancel_workflow_run(run_id)**: Run multi-stage compute workflows via Torc (local laptop or HPC targets), await completion, inspect failures/logs, and automatically hot-reload GridSight scenarios & DuckDB views.",
+        "- **list_extension_tools(extension?)** / **call_extension_tool(extension, tool, arguments?)**: Discover and call domain-specific tools exposed by installed extensions (for example, checking overloaded transformers or OpenDSS voltage violations).",
+        "- **refresh_extension(extension?)**: Force-reload an extension's data, invalidate cached dataset metadata, and refresh DuckDB views.",
         "",
         "## You are a visualization specialist",
         "Read the user's phrasing for the ENCODINGS it implies, and build all of them. A request naming two attributes is a request for two visual channels — you should not have to be told which goes where:",
@@ -517,6 +524,15 @@ def build_system_prompt(
         db, story_id=active_story_id, perspective_id=active_perspective_id,
     ))
 
+    # Project-scoped context (PROJECT.md, scripts/, sql/, skills/, isolated memory.json).
+    # Only the active project's context is mounted; switching projects unloads it cleanly.
+    if active_project:
+        from lib.project_context import PROJECT_CONTEXT_MANAGER
+
+        proj_block = PROJECT_CONTEXT_MANAGER.render_prompt_section(active_project)
+        if proj_block:
+            parts.append(proj_block)
+
     # User instructions come last so they read as the most recent, most
     # specific guidance. Appended rather than replacing the assembled prompt:
     # the tool contracts, data catalog and live view state above are what make
@@ -543,6 +559,7 @@ async def chat_stream(
     webgpu_available: bool = False,
     db: Any = None,
     active_extensions: list[str] | None = None,
+    active_project: str | None = None,
     active_story_id: int | None = None,
     active_perspective_id: int | None = None,
     visible_layer_ids: list[int] | None = None,
@@ -551,6 +568,9 @@ async def chat_stream(
     think: bool | None = None,
     reasoning_effort: str | None = None,
     extra_instructions: str | None = None,
+    autonomous: bool = False,
+    max_rounds: int | None = None,
+    max_workflow_runs: int | None = None,
 ) -> AsyncIterator[str]:
     """
     Process a chat message and yield SSE-formatted events.
@@ -583,7 +603,18 @@ async def chat_stream(
     # Always built: besides lineage this now identifies the conversation for
     # per-conversation tool memos (see _exec_catalog), which must work whether
     # or not lineage tracking is enabled.
-    chat_ctx = ChatContext(conversation_id=conversation_id, ai_model=model)
+    effective_max_wf = (
+        max_workflow_runs
+        if max_workflow_runs is not None
+        else DEFAULT_MAX_WORKFLOW_RUNS
+    )
+    chat_ctx = ChatContext(
+        conversation_id=conversation_id,
+        ai_model=model,
+        active_project=active_project,
+        autonomous=autonomous,
+        max_workflow_runs=effective_max_wf,
+    )
 
     # The client's visibility snapshot is from the START of the turn. Every
     # set_layer_visibility the assistant makes moves it, so the verification
@@ -602,6 +633,7 @@ async def chat_stream(
         registry, duckdb_engine,
         webgpu_available=webgpu_available, db=db,
         active_extensions=active_extensions,
+        active_project=active_project,
         active_story_id=active_story_id,
         active_perspective_id=active_perspective_id,
         visible_layer_ids=visible_layer_ids,
@@ -625,17 +657,46 @@ async def chat_stream(
         user_msg["images"] = images
     messages.append(user_msg)
 
+    round_budget = (
+        max(1, int(max_rounds))
+        if max_rounds is not None
+        else (AUTONOMOUS_MAX_TOOL_ROUNDS if autonomous else MAX_TOOL_ROUNDS)
+    )
+
+    from lib.ai.context_budget import (
+        SET_REASONING_EFFORT_DECL,
+        compact_conversation_history,
+        select_chat_tools,
+        select_reasoning_effort,
+    )
+
+    scoped_tools = select_chat_tools(message, TOOL_DEFINITIONS)
+    auto_reasoning = (reasoning_effort == "auto")
+    if auto_reasoning:
+        active_effort: str | None = select_reasoning_effort(message)
+        active_think = active_effort != "none"
+        chat_tools = (
+            [*scoped_tools, SET_REASONING_EFFORT_DECL]
+            if active_effort == "none"
+            else scoped_tools
+        )
+    else:
+        active_effort = reasoning_effort
+        active_think = think
+        chat_tools = scoped_tools
+
     try:
-        for _round in range(MAX_TOOL_ROUNDS):
+        for _round in range(round_budget):
             if cancel_event.is_set():
                 yield _sse({"type": "token", "content": "\n\n*Cancelled.*"})
                 break
 
             try:
+                pruned_messages = compact_conversation_history(messages)
                 result_msg = await llm_chat(
-                    provider, model, messages, TOOL_DEFINITIONS,
+                    provider, model, pruned_messages, chat_tools,
                     timeout=LLM_TIMEOUT, cancel_event=cancel_event,
-                    think=think, reasoning_effort=reasoning_effort,
+                    think=active_think, reasoning_effort=active_effort,
                 )
                 content = result_msg["content"] or ""
                 thinking = result_msg.get("thinking") or ""
@@ -693,11 +754,26 @@ async def chat_stream(
 
                 yield _sse({"type": "tool_call", "name": name, "arguments": args})
 
-                result = execute_tool(
-                    name, args, duckdb_engine, registry,
-                    lineage_manager=lineage_manager, chat_context=chat_ctx,
-                    db=db,
-                )
+                if name == "set_reasoning_effort":
+                    lvl = str(args.get("level") or "medium").strip().lower()
+                    if lvl not in ("none", "low", "medium", "high"):
+                        lvl = "medium"
+                    active_effort = lvl
+                    active_think = lvl != "none"
+                    result = json.dumps({"status": "ok", "reasoning_effort": active_effort})
+                else:
+                    result = execute_tool(
+                        name, args, duckdb_engine, registry,
+                        lineage_manager=lineage_manager, chat_context=chat_ctx,
+                        db=db,
+                    )
+                    if auto_reasoning and active_effort == "none":
+                        try:
+                            if isinstance(json.loads(result), dict) and json.loads(result).get("error"):
+                                active_effort = "medium"
+                                active_think = True
+                        except Exception:
+                            pass
                 yield _sse({"type": "tool_result", "name": name, "result": result})
 
                 if live_visible is not None and to_canonical(name) == "set_layer_visibility":

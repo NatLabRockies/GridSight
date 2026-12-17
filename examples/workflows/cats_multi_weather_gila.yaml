@@ -1,0 +1,104 @@
+name: cats-multi-weather-gila
+display_name: "CATS California Multi-Weather Sweep (GILA HPC)"
+domain: bulk
+category: r2x
+description: "Run CATS California across multiple weather years (e.g. 2012, 2018, 2019) on GILA via Torc: fetch VRE profiles with untouched r2x-profiles (CPU/network), pipe to OpFlow, solve on GPU nodes, and register lossless long-format tables into gs_catalog / gs_bulk.scenarios under a shared storage_root."
+target_project: "{{project}}"
+target_scenario: "weather-{{primary_weather_year}}-opflow"
+output_dir: "{{lustre_root}}/runs/{{run_id}}"
+parameters:
+  - name: project
+    label: Project
+    type: string
+    default: "CATS-TEST"
+    required: true
+  - name: system_id
+    label: System ID
+    type: string
+    default: "cats-california"
+    required: true
+  - name: system_display_name
+    label: System Display Name
+    type: string
+    default: "CATS California (73.2 GW · 10,816 lines)"
+  - name: location_id
+    label: Shared Storage Root ID (from locations.yaml)
+    type: string
+    default: "gila_cats_alloc"
+    required: true
+  - name: lustre_root
+    label: Lustre Project Root
+    type: string
+    default: "/projects/cats/gridsight"
+    required: true
+  - name: system_dir
+    label: Stage-0 System Directory
+    type: string
+    default: "/projects/cats/gridsight/systems/cats-california"
+    required: true
+  - name: system_uri
+    label: Infrasys / R2X System URI
+    type: string
+    default: "/projects/cats/gridsight/systems/cats-california/cats_r2x_system.json"
+    required: true
+  - name: sites_csv
+    label: CATS Sites CSV
+    type: string
+    default: "/projects/cats/gridsight/systems/cats-california/cats_sites.csv"
+    required: true
+  - name: primary_weather_year
+    label: Primary Weather Year
+    type: integer
+    default: 2012
+  - name: timezone
+    label: Timezone
+    type: string
+    default: "America/Los_Angeles"
+  - name: r2x_profiles_bin
+    label: r2x-profiles CLI
+    type: string
+    default: "r2x-profiles"
+  - name: r2x_bin
+    label: r2x CLI
+    type: string
+    default: "r2x"
+  - name: opflow_bin
+    label: OpFlow CLI
+    type: string
+    default: "opflow"
+torc:
+  name: "cats-multi-weather-{{project}}-{{run_id}}"
+  description: "CATS multi-weather-year VRE Prep (r2x-profiles) -> OpFlow PCM sweep on GILA"
+  jobs:
+    # ── Weather Year 2012 ─────────────────────────────────────────────────
+    - name: wy2012_r2x_profiles
+      command: "{{r2x_profiles_bin}} --sites {{sites_csv}} --weather-year 2012 --output-dir {{lustre_root}}/runs/{{run_id}}/wy2012/ssc_out"
+    - name: wy2012_register_prep
+      depends_on: [wy2012_r2x_profiles]
+      command: "GRIDSIGHT_HOST_ID=gila PYTHONPATH={{server_dir}} {{gridsight_python}} -m lib.bulk_catalog register --data-dir {{lustre_root}} --project {{project}} --system-id {{system_id}} --system-display-name '{{system_display_name}}' --scenario weather-2012-prep --scenario-display-name 'Weather Year 2012 (r2x-ssc Availability)' --system-dir {{system_dir}} --source-dir {{lustre_root}}/runs/{{run_id}}/wy2012/ssc_out --location-id {{location_id}} --weather-year 2012 --torc-run-id {{run_id}} --stage prep --producer r2x --source-format r2x_ssc --system-uri {{system_uri}} --timezone {{timezone}}"
+    - name: wy2012_pipe_and_solve
+      depends_on: [wy2012_r2x_profiles]
+      command: "{{r2x_bin}} pipe --system {{system_uri}} --profiles {{lustre_root}}/runs/{{run_id}}/wy2012/ssc_out --to opflow --output-dir {{lustre_root}}/runs/{{run_id}}/wy2012/opflow_in && {{opflow_bin}} solve --input-dir {{lustre_root}}/runs/{{run_id}}/wy2012/opflow_in --output-dir {{lustre_root}}/runs/{{run_id}}/wy2012/opflow_out"
+    - name: wy2012_register_solved
+      depends_on: [wy2012_pipe_and_solve]
+      command: "GRIDSIGHT_HOST_ID=gila PYTHONPATH={{server_dir}} {{gridsight_python}} -m lib.bulk_catalog register --data-dir {{lustre_root}} --project {{project}} --system-id {{system_id}} --system-display-name '{{system_display_name}}' --scenario weather-2012-opflow --scenario-display-name 'Weather Year 2012 (OpFlow Solved)' --system-dir {{system_dir}} --source-dir {{lustre_root}}/runs/{{run_id}}/wy2012/opflow_out --location-id {{location_id}} --weather-year 2012 --parent-scenario weather-2012-prep --torc-run-id {{run_id}} --stage solved --producer opflow --source-format opflow --system-uri {{system_uri}} --timezone {{timezone}}"
+
+    # ── Weather Year 2018 ─────────────────────────────────────────────────
+    - name: wy2018_r2x_profiles
+      command: "{{r2x_profiles_bin}} --sites {{sites_csv}} --weather-year 2018 --output-dir {{lustre_root}}/runs/{{run_id}}/wy2018/ssc_out"
+    - name: wy2018_pipe_and_solve
+      depends_on: [wy2018_r2x_profiles]
+      command: "{{r2x_bin}} pipe --system {{system_uri}} --profiles {{lustre_root}}/runs/{{run_id}}/wy2018/ssc_out --to opflow --output-dir {{lustre_root}}/runs/{{run_id}}/wy2018/opflow_in && {{opflow_bin}} solve --input-dir {{lustre_root}}/runs/{{run_id}}/wy2018/opflow_in --output-dir {{lustre_root}}/runs/{{run_id}}/wy2018/opflow_out"
+    - name: wy2018_register_solved
+      depends_on: [wy2018_pipe_and_solve]
+      command: "GRIDSIGHT_HOST_ID=gila PYTHONPATH={{server_dir}} {{gridsight_python}} -m lib.bulk_catalog register --data-dir {{lustre_root}} --project {{project}} --system-id {{system_id}} --system-display-name '{{system_display_name}}' --scenario weather-2018-opflow --scenario-display-name 'Weather Year 2018 (OpFlow Solved)' --system-dir {{system_dir}} --source-dir {{lustre_root}}/runs/{{run_id}}/wy2018/opflow_out --location-id {{location_id}} --weather-year 2018 --torc-run-id {{run_id}} --stage solved --producer opflow --source-format opflow --system-uri {{system_uri}} --timezone {{timezone}}"
+
+    # ── Weather Year 2019 ─────────────────────────────────────────────────
+    - name: wy2019_r2x_profiles
+      command: "{{r2x_profiles_bin}} --sites {{sites_csv}} --weather-year 2019 --output-dir {{lustre_root}}/runs/{{run_id}}/wy2019/ssc_out"
+    - name: wy2019_pipe_and_solve
+      depends_on: [wy2019_r2x_profiles]
+      command: "{{r2x_bin}} pipe --system {{system_uri}} --profiles {{lustre_root}}/runs/{{run_id}}/wy2019/ssc_out --to opflow --output-dir {{lustre_root}}/runs/{{run_id}}/wy2019/opflow_in && {{opflow_bin}} solve --input-dir {{lustre_root}}/runs/{{run_id}}/wy2019/opflow_in --output-dir {{lustre_root}}/runs/{{run_id}}/wy2019/opflow_out"
+    - name: wy2019_register_solved
+      depends_on: [wy2019_pipe_and_solve]
+      command: "GRIDSIGHT_HOST_ID=gila PYTHONPATH={{server_dir}} {{gridsight_python}} -m lib.bulk_catalog register --data-dir {{lustre_root}} --project {{project}} --system-id {{system_id}} --system-display-name '{{system_display_name}}' --scenario weather-2019-opflow --scenario-display-name 'Weather Year 2019 (OpFlow Solved)' --system-dir {{system_dir}} --source-dir {{lustre_root}}/runs/{{run_id}}/wy2019/opflow_out --location-id {{location_id}} --weather-year 2019 --torc-run-id {{run_id}} --stage solved --producer opflow --source-format opflow --system-uri {{system_uri}} --timezone {{timezone}}"

@@ -14,6 +14,8 @@ import DialogContent from "@mui/material/DialogContent";
 import DialogContentText from "@mui/material/DialogContentText";
 import DialogActions from "@mui/material/DialogActions";
 import Button from "@mui/material/Button";
+import Chip from "@mui/material/Chip";
+import Typography from "@mui/material/Typography";
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
 import { deleteExtensionScenario, queryExtension } from "../../lib/loaders.js";
 
@@ -27,6 +29,20 @@ async function fetchScenarios(project) {
   return Array.isArray(data) ? data : (data?.body ?? []);
 }
 
+async function fetchProjectSystems(project) {
+  try {
+    const response = await fetch(`/api/projects/${encodeURIComponent(project)}/systems`, {
+      credentials: "include",
+    });
+    if (!response.ok) return [];
+    const data = await response.json();
+    const body = data?.body ?? data;
+    return Array.isArray(body?.systems) ? body.systems : [];
+  } catch {
+    return [];
+  }
+}
+
 /**
  * Compact project/scenario picker for inline use in the sidebar extension collapse.
  *
@@ -35,9 +51,16 @@ async function fetchScenarios(project) {
  *   scenarioProp  { project, scenario }
  *   onChange       (newScenarioProp) => void
  */
-export default function ExtensionScenarioPicker({ extension, scenarioProp, onChange }) {
+export default function ExtensionScenarioPicker({
+  extension,
+  scenarioProp,
+  onChange,
+  autoSelect = true,
+}) {
   const projects = extension.projects ?? [];
   const [scenarios, setScenarios] = useState([]);
+  const [systems, setSystems] = useState([]);
+  const [selectedSystemName, setSelectedSystemName] = useState("");
   const [loadingScenarios, setLoadingScenarios] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(null); // { project, scenario } | null
   const [deleting, setDeleting] = useState(false);
@@ -110,7 +133,7 @@ export default function ExtensionScenarioPicker({ extension, scenarioProp, onCha
 
   // Auto-select first project if current selection isn't in this extension's projects
   useEffect(() => {
-    if (projects.length > 0 && !projects.includes(scenarioProp.project)) {
+    if (autoSelect && projects.length > 0 && !projects.includes(scenarioProp.project)) {
       onChange({ ...scenarioProp, project: projects[0], scenario: "" });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -125,18 +148,45 @@ export default function ExtensionScenarioPicker({ extension, scenarioProp, onCha
   useEffect(() => {
     if (!scenarioProp.project || !projects.includes(scenarioProp.project)) {
       setScenarios([]);
+      setSystems([]);
+      setSelectedSystemName("");
       return;
     }
 
     let cancelled = false;
     setLoadingScenarios(true);
 
-    fetchScenarios(scenarioProp.project)
-      .then((list) => {
+    Promise.all([
+      fetchScenarios(scenarioProp.project),
+      fetchProjectSystems(scenarioProp.project),
+    ])
+      .then(([list, sysList]) => {
         if (cancelled) return;
         setScenarios(list);
-        if (!list.includes(scenarioProp.scenario) && list.length > 0) {
-          onChange({ ...scenarioProp, scenario: list[0] });
+        setSystems(sysList);
+        if (sysList.length > 0) {
+          const matchedSys =
+            sysList.find(
+              (sy) =>
+                sy.base_scenario === scenarioProp.scenario ||
+                (sy.scenarios || []).some((sc) => sc.name === scenarioProp.scenario),
+            ) || sysList[0];
+          setSelectedSystemName(matchedSys.name);
+          const validNames = [
+            ...(matchedSys.base_scenario ? [matchedSys.base_scenario] : []),
+            ...(matchedSys.scenarios || []).map((sc) => sc.name),
+          ];
+          if (autoSelect && !validNames.includes(scenarioProp.scenario)) {
+            onChange({
+              ...scenarioProp,
+              scenario: matchedSys.base_scenario || validNames[0] || list[0] || "",
+            });
+          }
+        } else {
+          setSelectedSystemName("");
+          if (autoSelect && !list.includes(scenarioProp.scenario) && list.length > 0) {
+            onChange({ ...scenarioProp, scenario: list[0] });
+          }
         }
       })
       .catch((e) => console.error("[ExtensionScenarioPicker] fetchScenarios error:", e))
@@ -192,16 +242,34 @@ export default function ExtensionScenarioPicker({ extension, scenarioProp, onCha
   const canDelete = !!(scenarioProp.project && scenarioProp.scenario && projects.includes(scenarioProp.project));
 
   const projectValue = projects.includes(scenarioProp.project) ? scenarioProp.project : "";
-  const scenarioValue = scenarios.includes(scenarioProp.scenario) ? scenarioProp.scenario : "";
+  const activeSystem =
+    systems.find((sy) => sy.name === selectedSystemName) || systems[0] || null;
+  const systemScenarioOptions = activeSystem
+    ? [
+        ...(activeSystem.base_scenario
+          ? [
+              {
+                name: activeSystem.base_scenario,
+                display_name: "None (Static System)",
+                has_availability: false,
+                has_dispatch: false,
+                has_line_flow: false,
+              },
+            ]
+          : []),
+        ...(activeSystem.scenarios || []),
+      ]
+    : [];
+  const activeScenarioMeta =
+    systemScenarioOptions.find((o) => o.name === scenarioProp.scenario) || null;
+  const scenarioValue = activeSystem
+    ? (systemScenarioOptions.some((o) => o.name === scenarioProp.scenario) ? scenarioProp.scenario : "")
+    : (scenarios.includes(scenarioProp.scenario) ? scenarioProp.scenario : "");
 
-  // Collapse the picker entirely for extensions that ship a single
-  // project + single scenario — the dropdowns are noise when there's
-  // nothing to choose. We still render the model selector + delete
-  // affordance below.
-  const singleOption = projects.length <= 1 && scenarios.length <= 1;
+  const singleOption = !activeSystem && projects.length <= 1 && scenarios.length <= 1;
 
   return (
-    <Stack spacing={0.5} sx={{ width: '100%', py: 0.5 }}>
+    <Stack spacing={0.75} sx={{ width: '100%', py: 0.5 }}>
       {!singleOption && (<>
       <FormControl size="small" fullWidth>
         <InputLabel id={`ext-proj-${extension.name}`}>Project</InputLabel>
@@ -217,6 +285,30 @@ export default function ExtensionScenarioPicker({ extension, scenarioProp, onCha
         </Select>
       </FormControl>
 
+      {activeSystem && (
+        <FormControl size="small" fullWidth>
+          <InputLabel id={`ext-sys-${extension.name}`}>System</InputLabel>
+          <Select
+            labelId={`ext-sys-${extension.name}`}
+            value={activeSystem.name}
+            label="System"
+            onChange={(e) => {
+              const nextSys = systems.find((sy) => sy.name === e.target.value);
+              setSelectedSystemName(e.target.value);
+              if (nextSys?.base_scenario) {
+                onChange({ ...scenarioProp, scenario: nextSys.base_scenario });
+              }
+            }}
+          >
+            {systems.map((sy) => (
+              <MenuItem key={sy.name} value={sy.name}>
+                {sy.display_name || sy.name}
+              </MenuItem>
+            ))}
+          </Select>
+        </FormControl>
+      )}
+
       <Stack direction="row" spacing={0.5} alignItems="center">
         <FormControl size="small" sx={{ flex: 1 }}>
           <InputLabel id={`ext-scn-${extension.name}`}>Scenario</InputLabel>
@@ -230,16 +322,25 @@ export default function ExtensionScenarioPicker({ extension, scenarioProp, onCha
               value={scenarioValue}
               label="Scenario"
               onChange={(e) => onChange({ ...scenarioProp, scenario: e.target.value })}
-              disabled={!scenarioProp.project || scenarios.length === 0}
+              disabled={
+                !scenarioProp.project ||
+                (activeSystem ? systemScenarioOptions.length === 0 : scenarios.length === 0)
+              }
             >
-              {scenarios.length === 0 && (
+              {!activeSystem && scenarios.length === 0 && (
                 <MenuItem value="" disabled>
                   {scenarioProp.project ? "No scenarios" : "Select project"}
                 </MenuItem>
               )}
-              {scenarios.map((name) => (
-                <MenuItem key={name} value={name}>{name}</MenuItem>
-              ))}
+              {activeSystem
+                ? systemScenarioOptions.map((opt) => (
+                    <MenuItem key={opt.name} value={opt.name}>
+                      {opt.display_name || opt.name}
+                    </MenuItem>
+                  ))
+                : scenarios.map((name) => (
+                    <MenuItem key={name} value={name}>{name}</MenuItem>
+                  ))}
             </Select>
           )}
         </FormControl>
@@ -259,6 +360,20 @@ export default function ExtensionScenarioPicker({ extension, scenarioProp, onCha
           </span>
         </Tooltip>
       </Stack>
+      {activeScenarioMeta && (
+        <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap sx={{ pt: 0.25 }}>
+          <Chip label="Capacity" size="small" variant="outlined" sx={{ height: 18, fontSize: 10 }} />
+          {activeScenarioMeta.has_availability && (
+            <Chip label="Availability" size="small" color="success" variant="outlined" sx={{ height: 18, fontSize: 10 }} />
+          )}
+          {activeScenarioMeta.has_dispatch && (
+            <Chip label="Dispatch" size="small" color="primary" variant="outlined" sx={{ height: 18, fontSize: 10 }} />
+          )}
+          {activeScenarioMeta.has_line_flow && (
+            <Chip label="Line Flow" size="small" color="warning" variant="outlined" sx={{ height: 18, fontSize: 10 }} />
+          )}
+        </Stack>
+      )}
       </>)}
 
       {/* Per-scenario optimization-model picker. Only shown for
