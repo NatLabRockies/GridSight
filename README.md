@@ -192,15 +192,32 @@ adjust them in the styler.
 The desktop app is the main way to use GridSight. It bundles the server and the web UI; at first
 launch it sets up its own Python environment.
 
+### Quick install (recommended)
+
+The install scripts fetch the latest release, install per-user without requiring admin rights, and
+automatically clear macOS Gatekeeper quarantine / Windows Mark-of-the-Web flags so unsigned builds
+launch cleanly:
+
+- **macOS (Apple Silicon):**
+  ```bash
+  curl -fsSL https://raw.githubusercontent.com/NatLabRockies/GridSight/main/scripts/install.sh | sh
+  ```
+- **Windows (PowerShell):**
+  ```powershell
+  irm https://raw.githubusercontent.com/NatLabRockies/GridSight/main/scripts/install.ps1 | iex
+  ```
+
+### Manual installer download
+
 1. Download the installer for your platform from
    [Releases](https://github.com/NatLabRockies/GridSight/releases/latest):
-   `.dmg` (macOS, Apple Silicon), `.exe` or `.msi` (Windows).
+   `.dmg` (macOS, Apple Silicon), `.exe` (Windows per-user NSIS — recommended) or `.msi` (Windows).
 2. **macOS:** open the `.dmg` and drag **GridSight.app** to Applications.
    The app is not signed with an Apple Developer ID, so on first launch:
    - macOS 14 or earlier: right-click GridSight, choose **Open**, then **Open**.
    - macOS 15 or later: run `xattr -dr com.apple.quarantine /Applications/GridSight.app` once, then open it.
-3. **Windows:** run the installer. SmartScreen warns that the publisher is
-   unknown; click **More info → Run anyway**.
+3. **Windows:** run the `.exe` installer (no admin required). SmartScreen warns that the publisher
+   is unknown; click **More info → Run anyway**.
 4. **Power-system data:** install the GAT extension from **Extensions** in the app (see
    [`docs/extensions.md`](docs/extensions.md)).
 
